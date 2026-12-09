@@ -2,8 +2,8 @@
   (:documentation "Finite-precision stabilizer actions and coefficients of zero-cochain coboundaries.")
   (:use #:coalton #:coalton-prelude)
   (:local-nicknames (#:ff #:coalton/xmath/finite-field)
+                    (#:ifact #:coalton/xmath/integer-factorization)
                     (#:math #:coalton/math)
-                    (#:modular #:coalton/xmath/modular)
                     (#:poly #:coalton/xmath/polynomial)
                     (#:types #:coalton/types))
   (:export #:ActionJet
@@ -12,7 +12,8 @@
            #:jet-coefficients
            #:NeedJet
            #:coboundary-coefficient
-           #:p-part))
+           #:p-part
+           #:unit-power-through))
 
 (cl:in-package #:peterson-vankoughnett/action)
 
@@ -26,9 +27,9 @@
     "The entire known prefix in ascending degree order. No implied zero after the last entry."
     (map ƒi.(poly:coeff f i) (range 0 through)))
 
-  (declare action-jet (ff:FiniteField :k => UFix * poly:Polynomial :k -> ActionJet :k))
+  (declare action-jet ((Eq :k) (Semiring :k) => UFix * poly:Polynomial :k -> ActionJet :k))
   (define (action-jet through q)
-    (unless (== (poly:coeff q 0) 1)
+    (unless (== (poly:coeff q 0) one)
       (error "An action jet must have constant coefficient one."))
     (when (> (poly:degree q) through)
       (error "An action jet contains a term beyond its stated precision."))
@@ -42,38 +43,37 @@
   (declare p-part (Integer * Integer -> #[Integer Integer]))
   (define (p-part p n)
     "Split nonzero n into its positive p-power factor and its signed unit part."
-    (when (or (< p 2) (zero? n)) (error "p-part requires p >= 2 and a nonzero integer."))
-    (rec split ((stride 1) (unit n))
-      (if (zero? (mod unit p))
-          (split (* stride p) (math:quot unit p))
-          #[stride unit])))
+    (let #[k cofactor] = (from-some "p-part requires a nonzero integer." (ifact:strip-factor p n)))
+    #[(^ p k) cofactor])
+
+  (declare unit-power-through (Semiring :a =>
+    Integer * ActionJet :a * Integer * UFix -> Result NeedJet (poly:Polynomial :a)))
+  (define (unit-power-through p (%Jet known q) exponent through)
+    "Power a unit jet through the given degree after stripping Frobenius factors. p is the prime characteristic."
+    (when (< p 2) (error "Unit jet powering requires positive characteristic p >= 2."))
+    (when (or (zero? exponent) (zero? through)) (return (Ok one)))
+    (when (> through known) (return (Err (NeedJet known through))))
+    ;; Q^period = 1 modulo x^(through+1) for a p-power strictly greater than through.
+    (let period = (^ p (+ 1 (math:ilog p (math:to-integer through)))))
+    (Ok (poly:pow-low (+ through 1) q (mod exponent period))))
 
   (declare monomial-coefficient
     (forall (:k) ff:FiniteField :k =>
      ActionJet :k * Integer * UFix * UFix -> Result NeedJet :k))
-  (define (monomial-coefficient (%Jet known q) weight j n)
+  (define (monomial-coefficient jet weight j n)
     (let p = (ff:field-characteristic (the (types:Proxy :k) types:Proxy)))
     (let e = (+ weight (* (- p 1) (math:to-integer j))))
-    (cond
-      ((or (<= n j) (zero? e)) (Ok 0))
-      (True
-       ;; [x^n] x^j(Q^e-1): factor e = stride * unit, with stride a p-power.
-       ;; Frobenius both skips degrees and lowers the required input precision.
-       (let offset = (math:to-integer (- n j)))
-       (let #[stride unit] = (p-part p e))
-       (cond
-         ((> stride offset) (Ok 0))
-         ((nonzero? (mod offset stride)) (Ok 0))
-         (True
-          (let h = (the UFix (from-int (math:quot offset stride))))
-          (cond
-            ((> h known) (Err (NeedJet known h)))
-            ((== h 1) (Ok (^ (* (from-int unit) (poly:coeff q 1)) stride)))
-            (True
-             ;; Q^period = 1 mod x^(h+1), including for signed weights.
-             (let period = (rec grow ((s p)) (if (> s (math:to-integer h)) s (grow (* s p)))))
-             (let power = (modular:mod-expt q (mod unit period) (poly:monomial 1 (+ h 1))))
-             (Ok (^ (poly:coeff power h) stride)))))))))
+    (when (or (<= n j) (zero? e)) (return (Ok zero)))
+    ;; Frobenius skips all offsets not divisible by the p-power stride.
+    (let #[stride cofactor] = (p-part p e))
+    (match (math:exact-quot (math:to-integer (- n j)) stride)
+      ((None) (Ok zero))
+      ((Some index)
+       (let h = (the UFix (from-int index)))
+       (let (%Jet known q) = jet)
+       (if (and (== h 1) (>= known 1))
+           (Ok (^ (* (from-int cofactor) (poly:coeff q 1)) stride))
+           (map ƒf.(^ (poly:coeff f h) stride) (unit-power-through p jet cofactor h))))))
 
   (declare coboundary-coefficient
     (ff:FiniteField :k => ActionJet :k * Integer * poly:Polynomial :k * UFix -> Result NeedJet :k))

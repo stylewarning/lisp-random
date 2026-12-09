@@ -11,7 +11,7 @@
               (or (uiop:getenvp "COALTON_HOME")
                   (merge-pathnames #p".deps/coalton/" here))))
        (branch "stylewarning-numerics-library-redesign")
-       (revision "70de52556e24833b2e359c10b7b3feed5df41278"))
+       (revision "803fe361fb79c27e55f9814f58ad8ef5608efed5"))
   (unless (probe-file (merge-pathnames "coalton.asd" root))
     (error "No Coalton checkout at ~A. Set COALTON_HOME or follow the README." root))
   (flet ((git-ref (&rest args)

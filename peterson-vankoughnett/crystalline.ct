@@ -33,7 +33,7 @@
 
   (declare lift-period (Integer * poly:Polynomial Integer -> IntegralChart))
   (define (lift-period modulus f)
-    (poly:polynomial (map ƒa.(from-int (mod a modulus)) (poly:coefficients f))))
+    (poly:map-coefficients ƒa.(from-int (mod a modulus)) f))
 
   (declare principal-power (Integer * Integer * IntegralChart -> IntegralChart))
   (define (principal-power p exponent increment)
@@ -73,7 +73,7 @@
              (let ((correction (* (^ d-low j) (principal-power p (- 1 j) (- w-low 1)))))
                (invert (+ j 1) rest (- q (math:scale (the (gb:MPoly Integer) (from-int a)) correction)))))))))
 
-  (declare unscale-coefficient (forall (:k) ff:FiniteField :k =>
+  (declare unscale-coefficient (forall (:k) (Eq :k) (Ring :k) =>
     Integer * gb:MPoly Integer * List (cobar:Coordinates :k) -> cobar:Coordinates :k))
   (define (unscale-coefficient divisor f digits)
     (sum (map (fn (#[a m])
@@ -92,6 +92,6 @@
     (let n = (cobar:degree-index (- (* 2 p) 1)))
     (let scaled = (scaled-unit-action p))
     (let digits = [(.b g) (.bar-b g) (.c g) (.bar-c g)])
-    (action:%Jet n (poly:polynomial
+    (action:action-jet n (poly:polynomial
               (map (fn (j) (cobar:frobenius-by p 1 (unscale-coefficient (^ p j) (poly:coeff scaled j) digits)))
                    (range 0 n))))))
