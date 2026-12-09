@@ -3,6 +3,7 @@
   (:use #:coalton #:coalton-prelude)
   (:local-nicknames (#:ff #:coalton/xmath/finite-field)
                     (#:list #:coalton/list)
+                    (#:mat #:coalton/xmath/matrix)
                     (#:math #:coalton/math)
                     (#:poly #:coalton/xmath/polynomial)
                     (#:action #:peterson-vankoughnett/action))
@@ -26,24 +27,13 @@
     (LiftedThrough UFix (poly:Polynomial :k) (List (Repair :k)))
     (ObstructedAt UFix (poly:Polynomial :k) (List (Repair :k))))
 
-  (define-type-alias (Lifts :k) #[(poly:Polynomial :k) (List (poly:Polynomial :k))])
+  (define-type-alias (Lifts :k) (mat:AffineSpace (poly:Polynomial :k)))
 
   (declare impose-row
-    (ff:FiniteField :k =>
-     :k * poly:Polynomial :k * List #[(poly:Polynomial :k) :k] -> Optional (Lifts :k)))
-  (define (impose-row rhs f columns)
-    ;; Intersect f + span(directions) with one homogeneous coboundary equation.
-    (rec pivot ((before Nil) (remaining columns))
-      (match remaining
-        ((Nil) (if (zero? rhs) (Some #[f (reverse before)]) None))
-        ((Cons #[direction c] rest)
-         (cond
-           ((zero? c) (pivot (Cons direction before) rest))
-           (True
-            (let clear = ƒva.(if (zero? a) v (- v (math:scale (/ a c) direction))))
-            (Some #[(clear f rhs)
-                    (append (reverse before)
-                            (map (fn (#[v a]) (clear v a)) rest))])))))))
+    ((Eq :k) (math:Field :k) (math:Module :k :v) =>
+     :k * :v * List #[:v :k] -> Optional (mat:AffineSpace :v)))
+  (define (impose-row residual point columns)
+    (mat:impose-row ƒuvs.(- u (math:scale s v)) residual point columns))
 
   (declare impose-degree
     (ff:FiniteField :k =>

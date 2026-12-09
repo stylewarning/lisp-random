@@ -3,10 +3,12 @@
   (:use #:coalton #:coalton-prelude)
   (:local-nicknames (#:ff #:coalton/xmath/finite-field)
                     (#:gb #:coalton/xmath/groebner)
+                    (#:list #:coalton/list)
+                    (#:mat #:coalton/xmath/matrix)
+                    (#:math #:coalton/math)
                     (#:poly #:coalton/xmath/polynomial)
                     (#:types #:coalton/types)
                     (#:action #:peterson-vankoughnett/action)
-                    (#:lift #:peterson-vankoughnett/lift)
                     (#:cobar #:peterson-vankoughnett/cobar)
                     (#:one #:peterson-vankoughnett/one-line))
   (:export #:OneSearch
@@ -24,7 +26,7 @@
     (ZeroInWindow UFix (List :k))
     (OutsideTarget UFix))
 
-  (declare coefficient-rows (ff:FiniteField :k => List (cobar:Coordinates :k) -> List (List :k)))
+  (declare coefficient-rows (Additive :k => List (cobar:Coordinates :k) -> List (List :k)))
   (define (coefficient-rows polys)
     (let terms = (map ƒz.(gb:mpoly-terms gb:Lex z) polys))
     (let keys = (remove-duplicates (concatMap (fn (xs) (map snd xs)) terms)))
@@ -36,18 +38,16 @@
                 terms))
          keys))
 
-  (declare row-on (ff:FiniteField :k => List :k * poly:Polynomial :k -> :k))
-  (define (row-on row coordinates)
-    (sum (zipWith * row (poly:coefficients coordinates))))
-
-  (declare constrain (ff:FiniteField :k => lift:Lifts :k * List (List :k) -> Optional (lift:Lifts :k)))
+  (declare constrain ((Eq :k) (math:DivisionRing :k) =>
+    mat:AffineSpace (List :k) * List (List :k) -> Optional (mat:AffineSpace (List :k))))
   (define (constrain space rows)
     (match rows
       ((Nil) (Some space))
       ((Cons row rest)
        (let #[f directions] = space)
-       (match (lift:impose-row (row-on row f) f
-                              (map ƒv.#[v (row-on row v)] directions))
+       (let on-row = ƒv.(sum (zipWith * row v)))
+       (let subtract-multiple = (fn (u v s) (zipWith ƒab.(- a (* b s)) u v)))
+       (match (mat:impose-row subtract-multiple (on-row f) f (map ƒv.#[v (on-row v)] directions))
          ((None) None)
          ((Some next) (constrain next rest))))))
 
@@ -61,11 +61,14 @@
     (let target = (cobar:frobenius-by p 1 (target-class g h)))
     (when (zero? target) (error "The target of a witness search must be nonzero."))
     (let count = (length directions))
-    (let indices = [(+ j 1) :for j :below count])
-    (let weights = ƒf.(map ƒj.(poly:coeff f j) indices))
+    ;; Coordinates are [seed, corrections in caller order, target scalar].
+    (let target-index = (+ count 1))
+    (let axes = (mat:identity-matrix (+ target-index 1)))
+    (let basis = [(mat:row axes (+ j 1)) :for j :below count])
+    (let weights = ƒv.(take count (drop 1 v)))
     (do
       (columns <- (traverse ƒf.(cobar:delta-one field weight through f g h) (Cons seed directions)))
-      (rec fit ((degree 0) (space #[one (map ƒj.(poly:monomial 1 j) indices)]))
+      (rec fit ((degree 0) (space #[(mat:row axes 0) basis]))
         (let #[before kernel] = space)
         (let rows = (coefficient-rows
                      (append (map (fn (col) (poly:coeff col degree)) columns) [(neg target)])))
@@ -76,8 +79,7 @@
           ((None)
            ;; Open one new variable multiplying the target AT THIS DEGREE.
            ;; Earlier equations still constrain the source; do not discard their kernel.
-           (let last = (+ count 1))
-           (match (constrain #[before (Cons (poly:monomial 1 last) kernel)] rows)
+           (match (constrain #[before (Cons (mat:row axes target-index) kernel)] rows)
              ((None) (Ok (OutsideTarget degree)))
              ((Some #[solved _])
               (let cs = (weights solved))
@@ -85,7 +87,7 @@
               (map (fn (replayed)
                      (let cert = (one:measure-target replayed target cs))
                      (let (one:Certificate n c _) = cert)
-                     (unless (and (== n degree) (== c (poly:coeff solved last)))
+                     (unless (and (== n degree) (== c (list:nth target-index solved)))
                        (error "Recovered witness does not replay."))
                      (WitnessFound cert))
                    (cobar:delta-one field weight degree witness g h))))))))))

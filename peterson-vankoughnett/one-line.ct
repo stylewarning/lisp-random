@@ -19,24 +19,25 @@
 (cl:in-package #:peterson-vankoughnett/one-line)
 
 (coalton-toplevel
-  (declare minus-witness (ff:FiniteField :k => Integer * Integer * cobar:Digits :k -> cobar:Expansion :k))
+  (declare minus-witness (forall (:k) ff:FiniteField :k => Integer * Integer * cobar:Digits :k -> cobar:Expansion :k))
   (define (minus-witness p r g)
-    (let t1 = (* (from-int (cobar:mod-ratio p (- 1 r) 2)) (.bar-d g)))
-    (let t2 = (* (from-int (cobar:mod-ratio p (neg (+ r 3)) 2)) (* (.bar-b g) (.c g))))
+    (let residue = (the :k (from-int r)))
+    (let t1 = (math:scale (/ (- 1 residue) 2) (.bar-d g)))
+    (let t2 = (math:scale (/ (neg (+ residue 3)) 2) (* (.bar-b g) (.c g))))
     (sum [(cobar:log-series p (.bar-b g) -1)
-          (cobar:x-term p (* (from-int (+ r 1)) (.c g)))
+          (cobar:x-term p (math:scale (+ residue 1) (.c g)))
           (cobar:x-term (+ p 1) (+ t1 t2))]))
 
-  (declare minus-directions (ff:FiniteField :k => Integer -> List (cobar:Digits :k -> cobar:Expansion :k)))
+  (declare minus-directions ((Eq :k) (Semiring :k) => Integer -> List (cobar:Digits :k -> cobar:Expansion :k)))
   (define (minus-directions p)
     (map ƒj.ƒg.(cobar:x-term (- j 1) (^ (.bar-b g) j)) (range 2 (- p 1))))
 
-  (declare short-plus-directions (ff:FiniteField :k => List (cobar:Digits :k -> cobar:Expansion :k)))
+  (declare short-plus-directions ((Eq :k) (Ring :k) => List (cobar:Digits :k -> cobar:Expansion :k)))
   (define short-plus-directions
     [ƒg.(cobar:x-term 1 (.bar-c g))
      ƒg.(cobar:x-term 2 (- (* (.bar-b g) (.bar-c g)) (.bar-d g)))])
 
-  (declare sparse-short-plus (ff:FiniteField :k => Integer * cobar:Digits :k -> cobar:Expansion :k))
+  (declare sparse-short-plus ((Eq :k) (Ring :k) => Integer * cobar:Digits :k -> cobar:Expansion :k))
   (define (sparse-short-plus p g)
     (let c = (.bar-c g))
     (let t = (- (* (.bar-b g) c) (.bar-d g)))
@@ -65,28 +66,24 @@
      ƒg.(cobar:x-term (+ p 3) (* (.bar-b g) (.bar-c g)))
      ƒg.(cobar:x-term (+ p 3) (* (.bar-b g) (.c g)))])
 
-  (declare scaled-expansion (ff:FiniteField :k => :k * cobar:Expansion :k -> cobar:Expansion :k))
-  (define (scaled-expansion c f)
-    (poly:polynomial (map ƒz.(math:scale c z) (poly:coefficients f))))
-
-  (declare combine-witness (ff:FiniteField :k => (cobar:Digits :k -> cobar:Expansion :k)
+  (declare combine-witness ((Eq :k) (Semiring :k) => (cobar:Digits :k -> cobar:Expansion :k)
     * List (cobar:Digits :k -> cobar:Expansion :k) * List :k * cobar:Digits :k -> cobar:Expansion :k))
   (define (combine-witness seed directions weights g)
     (unless (== (length weights) (length directions)) (error "Incomplete correction vector."))
-    (+ (seed g) (sum (zipWith ƒaf.(scaled-expansion a (f g)) weights directions))))
+    (+ (seed g) (sum (zipWith ƒaf.(poly:map-coefficients ƒz.(math:scale a z) (f g)) weights directions))))
 
   (define-type (Certificate :k)
     "Measured leading degree and target scalar, with the correction coordinates for searched seeds."
     (Certificate UFix :k (List :k)))
 
-  (declare leading-layer (ff:FiniteField :k => cobar:Expansion :k -> Optional #[UFix (cobar:Coordinates :k)]))
+  (declare leading-layer ((Eq :a) (Additive :a) => poly:Polynomial :a -> Optional #[UFix :a]))
   (define (leading-layer boundary)
     (rec scan ((xs (poly:coefficients boundary)) (n 0))
       (match xs
         ((Nil) None)
         ((Cons a rest) (if (zero? a) (scan rest (+ n 1)) (Some #[n a]))))))
 
-  (declare measure-target (ff:FiniteField :k =>
+  (declare measure-target ((Eq :k) (math:Field :k) =>
     cobar:Expansion :k * cobar:Coordinates :k * List :k -> Certificate :k))
   (define (measure-target boundary target weights)
     (let #[page residual] = (from-some "No residual in the witness window." (leading-layer boundary)))

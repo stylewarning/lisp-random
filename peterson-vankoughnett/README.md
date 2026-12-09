@@ -191,6 +191,9 @@ $$
   If the exponent is $p^s t$ with $p\nmid t$, Frobenius stretches indices
   by $p^s$. Only corresponding coefficients of $Q_g^t$ are needed. Jets
   have explicit precision: an omitted coefficient is *unknown*, not zero.
+  Both the scalar and symbolic actions check the required input precision
+  before passing the coefficient count (inclusive degree plus one) to
+  xmath's `pow-low`.
 - **`lift.ct`** maintains a representative plus a basis of all changes still
   allowed by earlier equations. At degree $n$, only one new possible source
   term, $x^{n-1}$, can enter. Each supplied action cuts this affine space by
@@ -240,8 +243,10 @@ The group product includes the Witt carry in $d$; the action uses the
 by $X^{p^2}=X$ for each variable. Consequently equality checks every
 allowed input tuple at once, not just a sample. The first cobar face is
 twisted by the action; the other faces multiply adjacent group elements or
-drop an endpoint. The search imposes all monomial equations on the affine
-space of coefficients, then reconstructs the cochain and evaluates it again.
+drop an endpoint. The search uses xmath's `impose-row` to refine an affine
+space of correction weights in the caller's basis order. At the first
+inconsistent degree it retries from the previous space with one new target
+coordinate, then reconstructs the cochain and evaluates it again.
 
 **What “Frobenius induction” guarantees.** `families.ct` classifies the
 integer exponents, including which incoming differential truncates a tower.
@@ -309,8 +314,10 @@ the degree-zero translation comparison.
 Use SBCL with Coalton's ordinary ASDF dependencies available. `load.lisp` loads
 Quicklisp from its standard location if installed. The dependency is the
 [`stylewarning-numerics-library-redesign` branch of Coalton](https://github.com/coalton-lang/coalton/tree/stylewarning-numerics-library-redesign),
-tested at `70de52556e24833b2e359c10b7b3feed5df41278`. Start a fresh Lisp so a
-different compiler hasn't already been loaded.
+tested at [`803fe361`](https://github.com/coalton-lang/coalton/commit/803fe361fb79c27e55f9814f58ad8ef5608efed5).
+Update older checkouts of that branch before loading: the engine uses its
+low polynomial powers, coefficient maps, factor stripping, and affine solver.
+Start a fresh Lisp so a different compiler hasn't already been loaded.
 
 From this directory, the prepared checkout is `.deps\coalton`. For a fresh copy
 of the project, either set `COALTON_HOME` to an existing checkout of the branch
