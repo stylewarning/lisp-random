@@ -1,0 +1,212 @@
+(cl:defpackage #:peterson-vankoughnett/cobar
+  (:documentation "Polynomial coordinates on stabilizer group elements, the group law, and twisted cobar differentials.")
+  (:use #:coalton #:coalton-prelude)
+  (:local-nicknames (#:ff #:coalton/xmath/finite-field)
+                    (#:gb #:coalton/xmath/groebner)
+                    (#:math #:coalton/math)
+                    (#:modular #:coalton/xmath/modular)
+                    (#:poly #:coalton/xmath/polynomial)
+                    (#:types #:coalton/types)
+                    (#:action #:peterson-vankoughnett/action))
+  (:export #:Coordinates
+           #:Expansion
+           #:Digits
+           #:symbolic-digit
+           #:digit-product
+           #:x-term
+           #:published-action
+           #:delta-one
+           #:delta-two
+           #:generic-one-boundary
+           #:generic-two-boundary
+           #:positive-prime
+           #:degree-index
+           #:frobenius-by
+           #:mod-ratio
+           #:log-scalar
+           #:witt-carry
+           #:log-series
+           #:stretch-series
+           #:normalize-expansion))
+
+(cl:in-package #:peterson-vankoughnett/cobar)
+
+(coalton-toplevel
+  (define-type-alias (Coordinates :k) (gb:MPoly :k))
+  (define-type-alias (Expansion :k) (poly:Polynomial (Coordinates :k)))
+
+  (declare positive-prime (ff:FiniteField :k => types:Proxy :k -> Integer))
+  (define (positive-prime field)
+    (let p = (ff:field-characteristic field))
+    (unless (and (>= p 5) (== (ff:field-order field) p))
+      (error "Use a prime coefficient field of characteristic at least five."))
+    p)
+
+  (declare degree-index (Integer -> UFix))
+  (define (degree-index n) (from-some "Degree outside index range." (try-into n)))
+
+  (declare frobenius-by
+    (ff:FiniteField :k => Integer * Integer * Coordinates :k -> Coordinates :k))
+  (define (frobenius-by p stride f)
+    ;; On F_(p^2), X^q=X, including at zero. Do NOT reduce positive
+    ;; exponents modulo q-1 to exponent zero. stride is a p-power (or 1).
+    (let period = (- (* p p) 1))
+    (let exponent = (fn (e)
+      (if (zero? e) 0
+          (degree-index (+ 1 (mod (- (* stride (math:to-integer e)) 1) period))))))
+    (gb:mpoly (map (fn (#[c m])
+                     #[(^ c stride) (map exponent (gb:monomial-exponents m))])
+                   (gb:mpoly-terms gb:Lex f))))
+
+  (declare mod-ratio (Integer * Integer * Integer -> Integer))
+  (define (mod-ratio p n d)
+    (mod (* n (from-some "Denominator is not a unit modulo p." (modular:mod-inv d p))) p))
+
+  (declare log-scalar (Integer * Integer -> Integer))
+  (define (log-scalar p i)
+    (if (or (< i 1) (>= i p)) 0 (mod-ratio p (if (odd? i) 1 -1) i)))
+
+  (declare witt-carry (ff:FiniteField :k => Integer * Coordinates :k * Coordinates :k -> Coordinates :k))
+  (define (witt-carry p x y)
+    ;; binom(p,i)/p = (-1)^(i-1)/i mod p; the division is before reduction.
+    (sum (map ƒi.(* (from-int (log-scalar p i)) (* (^ x i) (^ y (- p i))))
+              (range 1 (- p 1)))))
+
+  (define-struct (Digits :k)
+    (b (Coordinates :k)) (bar-b (Coordinates :k))
+    (c (Coordinates :k)) (bar-c (Coordinates :k))
+    (d (Coordinates :k)) (bar-d (Coordinates :k)))
+
+  (declare digits-from (ff:FiniteField :k =>
+    Integer * Coordinates :k * Coordinates :k * Coordinates :k -> Digits :k))
+  (define (digits-from p b c d)
+    (let bar = ƒz.(frobenius-by p p z))
+    (Digits b (bar b) c (bar c) d (bar d)))
+
+  (declare symbolic-digit (ff:FiniteField :k => types:Proxy :k * UFix -> Digits :k))
+  (define (symbolic-digit field slot)
+    "Independent universal P_2^1 digits in slot: b,d arbitrary; c+c^p=b*b^p."
+    (let p = (positive-prime field))
+    (let i = (* 3 slot))
+    (let b = (gb:mpoly-var i))
+    (let t = (gb:mpoly-var (+ i 1)))
+    (let c = (+ (* (from-int (mod-ratio p 1 2)) (* b (frobenius-by p p b)))
+                (- t (frobenius-by p p t))))
+    (digits-from p b c (gb:mpoly-var (+ i 2))))
+
+  (declare digit-product (forall (:k) ff:FiniteField :k => Digits :k * Digits :k -> Digits :k))
+  (define (digit-product g h)
+    (let p = (positive-prime (the (types:Proxy :k) types:Proxy)))
+    (digits-from p (+ (.b g) (.b h))
+      (+ (+ (.c g) (.c h)) (* (.b g) (.bar-b h)))
+      (- (+ (+ (.d g) (.d h)) (+ (* (.c g) (.b h)) (* (.b g) (.bar-c h))))
+         (witt-carry p (.bar-b g) (.bar-b h)))))
+
+  (declare x-term (ff:FiniteField :k => Integer * Coordinates :k -> Expansion :k))
+  (define (x-term j c)
+    (poly:monomial c (degree-index j)))
+
+  (declare log-series (ff:FiniteField :k => Integer * Coordinates :k * Integer -> Expansion :k))
+  (define (log-series p b shift)
+    (sum (map ƒj.(x-term (+ j shift) (* (from-int (log-scalar p j)) (^ b j)))
+              (range 1 (- p 1)))))
+
+  (declare full-action-jet (ff:FiniteField :k => Integer * Digits :k -> action:ActionJet (Coordinates :k)))
+  (define (full-action-jet p g)
+    (let n = (degree-index (- (* 2 p) 1)))
+    (let low = (+ (+ 1 (x-term 1 (.bar-b g))) (x-term p (neg (.b g)))))
+    (let tail = (+ (x-term (+ p 1) (- (.c g) (.bar-c g))) (log-series p (.bar-b g) (+ p 1))))
+    (action:%Jet n (poly:polynomial (take (+ n 1) (poly:coefficients (+ low tail))))))
+
+  (declare published-action (ff:FiniteField :k => types:Proxy :k * Digits :k -> action:ActionJet (Coordinates :k)))
+  (define (published-action field g)
+    "The fast section 1.6 formula used by the cobar differential."
+    (full-action-jet (positive-prime field) g))
+
+  (declare prefix-product (ff:FiniteField :k => UFix * Expansion :k * Expansion :k -> Expansion :k))
+  (define (prefix-product n a b)
+    (let da = (poly:degree a))
+    (let db = (poly:degree b))
+    (poly:polynomial
+      (map (fn (j)
+             (let lo = (- j (min db j)))
+             (rec convolve ((i lo) (acc zero))
+               (if (> i (min j da)) acc
+                   (convolve (+ 1 i) (+ acc (* (poly:coeff a i) (poly:coeff b (- j i))))))))
+           (range 0 (min n (+ da db))))))
+
+  (declare unit-prefix (ff:FiniteField :k => Integer * Expansion :k * Integer * UFix -> Expansion :k))
+  (define (unit-prefix p q exponent through)
+    (let period = (rec grow ((s p)) (if (> s (math:to-integer through)) s (grow (* s p)))))
+    (rec power ((e (mod exponent period)) (base q) (acc one))
+      (cond
+        ((zero? e) acc)
+        ((== e 1) (prefix-product through acc base))
+        (True (power (math:quot e 2) (prefix-product through base base)
+                     (if (odd? e) (prefix-product through acc base) acc))))))
+
+  (declare stretch-series (ff:FiniteField :k => Integer * Integer * Integer * Expansion :k -> Expansion :k))
+  (define (stretch-series p stride shift f)
+    (sum (map (fn (i)
+                (let z = (poly:coeff f i))
+                (if (zero? z) zero
+                    (x-term (+ shift (* stride (math:to-integer i)))
+                            (if (== stride 1) z (frobenius-by p stride z)))))
+              (range 0 (poly:degree f)))))
+
+  (declare symbolic-twist (ff:FiniteField :k =>
+    Integer * action:ActionJet (Coordinates :k) * Integer * Expansion :k * UFix -> Result action:NeedJet (Expansion :k)))
+  (define (symbolic-twist p (action:%Jet known q) w f through)
+    ;; Only the first face in the inhomogeneous cobar differential is twisted.
+    (let n = (math:to-integer through))
+    (rec loop ((cs (poly:coefficients f)) (j 0) (acc zero))
+      (match cs
+        ((Nil) (Ok acc))
+        ((Cons c rest)
+         (let e = (+ w (* (- p 1) j)))
+         (cond
+           ((> j n) (Ok acc))
+           ((zero? c) (loop rest (+ j 1) acc))
+           ((zero? e) (loop rest (+ j 1) (+ acc (x-term j c))))
+           (True
+            (let #[stride unit] = (action:p-part p e))
+            (let h = (the UFix (from-int (math:quot (- n j) stride))))
+            (cond
+              ((> h known) (Err (action:NeedJet known h)))
+              (True
+               (let power = (if (zero? h) one (unit-prefix p q unit h)))
+               (loop rest (+ j 1) (+ acc (math:scale c (stretch-series p stride j power))))))))))))
+
+  (declare normalize-expansion (ff:FiniteField :k => Integer * UFix * Expansion :k -> Expansion :k))
+  (define (normalize-expansion p through f)
+    (poly:polynomial (map ƒz.(frobenius-by p 1 z) (take (+ through 1) (poly:coefficients f)))))
+
+  (declare delta-one (ff:FiniteField :k =>
+    types:Proxy :k * Integer * UFix * (Digits :k -> Expansion :k) * Digits :k * Digits :k
+    -> Result action:NeedJet (Expansion :k)))
+  (define (delta-one field weight n f g h)
+    (let p = (positive-prime field))
+    (map (fn (face) (normalize-expansion p n (+ (- face (f (digit-product g h))) (f g))))
+         (symbolic-twist p (full-action-jet p g) weight (f h) n)))
+
+  (declare delta-two (ff:FiniteField :k =>
+    types:Proxy :k * Integer * UFix * (Digits :k * Digits :k -> Expansion :k)
+    * Digits :k * Digits :k * Digits :k -> Result action:NeedJet (Expansion :k)))
+  (define (delta-two field weight n f g h k)
+    (let p = (positive-prime field))
+    (map (fn (face)
+           (normalize-expansion p n (+ (- face (f (digit-product g h) k))
+                                       (- (f g (digit-product h k)) (f g h)))))
+         (symbolic-twist p (full-action-jet p g) weight (f h k) n)))
+
+  (declare generic-one-boundary (ff:FiniteField :k =>
+    types:Proxy :k * Integer * UFix * (Digits :k -> Expansion :k) -> Result action:NeedJet (Expansion :k)))
+  (define (generic-one-boundary field w n f)
+    (delta-one field w n f (symbolic-digit field 0) (symbolic-digit field 1)))
+
+  (declare generic-two-boundary (ff:FiniteField :k =>
+    types:Proxy :k * Integer * UFix * (Digits :k * Digits :k -> Expansion :k)
+    -> Result action:NeedJet (Expansion :k)))
+  (define (generic-two-boundary field w n f)
+    (delta-two field w n f (symbolic-digit field 0)
+               (symbolic-digit field 1) (symbolic-digit field 2))))

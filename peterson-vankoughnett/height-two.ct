@@ -1,0 +1,63 @@
+(cl:defpackage #:peterson-vankoughnett/height-two
+  (:documentation "Quadratic coefficient fields and height-two actions for lifting powers of v.")
+  (:use #:coalton #:coalton-prelude)
+  (:local-nicknames (#:ff #:coalton/xmath/finite-field)
+                    (#:poly #:coalton/xmath/polynomial)
+                    (#:types #:coalton/types)
+                    (#:action #:peterson-vankoughnett/action)
+                    (#:lift #:peterson-vankoughnett/lift))
+  (:export #:P7
+           #:GF25
+           #:GF49
+           #:Model
+           #:LubinTate
+           #:Translation
+           #:height-two-jet
+           #:analyze-v-power))
+
+(cl:in-package #:peterson-vankoughnett/height-two)
+
+(coalton-toplevel
+  (define-type P7 P7)
+  (define field7 (from-some "7 must be prime." (ff:prime-field 7)))
+  (define-instance (ff:KnownField P7 Integer)
+    (define (ff:presentation _) field7))
+
+  (define-type Quadratic5 Quadratic5)
+  (define-type Quadratic7 Quadratic7)
+  (define-type-alias GF25 (ff:Extension Quadratic5 (ff:Fp ff:P5)))
+  (define-type-alias GF49 (ff:Extension Quadratic7 (ff:Fp P7)))
+
+  (declare field25 (ff:FieldPresentation (poly:Polynomial (ff:Fp ff:P5))))
+  (define field25 (from-some "x^2-2 must be irreducible over F5."
+                             (ff:extension-field (poly:polynomial [-2 0 1]))))
+  (declare field49 (ff:FieldPresentation (poly:Polynomial (ff:Fp P7))))
+  (define field49 (from-some "x^2-3 must be irreducible over F7."
+                             (ff:extension-field (poly:polynomial [-3 0 1]))))
+  (define-instance (ff:KnownField Quadratic5 (poly:Polynomial (ff:Fp ff:P5)))
+    (define (ff:presentation _) field25))
+  (define-instance (ff:KnownField Quadratic7 (poly:Polynomial (ff:Fp P7)))
+    (define (ff:presentation _) field49))
+
+  (define-type Model LubinTate Translation)
+
+  (declare height-two-jet (ff:FiniteField :k => Model * :k -> action:ActionJet :k))
+  (define (height-two-jet model b)
+    "Section 1.6 or the additive comparison action, through x^p only."
+    (let field = (types:proxy-of b))
+    (let p = (ff:field-characteristic field))
+    (unless (and (>= p 5) (== (ff:field-order field) (* p p)))
+      (error "The height-two model requires F_(p^2) at p >= 5."))
+    (let degree = (the UFix (from-int p)))
+    (let cp = (match model ((LubinTate) (neg b)) ((Translation) b)))
+    (action:action-jet degree (+ (+ 1 (poly:monomial (^ b p) 1)) (poly:monomial cp degree))))
+
+  (declare analyze-v-power
+    (forall (:k) ff:FiniteField :k =>
+     types:Proxy :k * Model * Integer * UFix -> Result action:NeedJet (lift:LiftResult :k)))
+  (define (analyze-v-power field model m through)
+    "Search for a lift of v^m, v=u^(1-p^2), over every first digit b in the quadratic field."
+    (let q = (ff:field-order field))
+    (let jets = (map ƒi.(height-two-jet model (the :k (ff:field-element i)))
+                     (range 0 (- q 1))))
+    (lift:lift-invariant jets (* m (- 1 q)) through)))

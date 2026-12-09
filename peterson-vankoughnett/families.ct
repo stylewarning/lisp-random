@@ -1,0 +1,123 @@
+(cl:defpackage #:peterson-vankoughnett/families
+  (:documentation "Classify exponent families and determine the source, target, and page from the paper's recurrences.")
+  (:use #:coalton #:coalton-prelude)
+  (:local-nicknames (#:ff #:coalton/xmath/finite-field)
+                    (#:math #:coalton/math)
+                    (#:types #:coalton/types)
+                    (#:action #:peterson-vankoughnett/action)
+                    (#:cobar #:peterson-vankoughnett/cobar))
+  (:export #:Generator
+           #:VClass
+           #:HPlus
+           #:HMinus
+           #:GPlus
+           #:GMinus
+           #:Rho
+           #:Seed
+           #:HMinusSeed
+           #:ShortPlusSeed
+           #:MediumPlusSeed
+           #:LongPlusSeed
+           #:ShortGPlusSeed
+           #:MediumGMinusSeed
+           #:FamilyRoute
+           #:Outgoing
+           #:Incoming
+           #:FreeTower
+           #:positive-route
+           #:seed-family
+           #:cochain-weight
+           #:incoming-page))
+
+(cl:in-package #:peterson-vankoughnett/families)
+
+(coalton-toplevel
+  (derive Eq)
+  (define-type Generator VClass HPlus HMinus GPlus GMinus Rho)
+
+  (derive Eq)
+  (define-type Seed HMinusSeed ShortPlusSeed MediumPlusSeed LongPlusSeed ShortGPlusSeed MediumGMinusSeed)
+
+  (define-type FamilyRoute
+    "Outgoing: seed, seed v-exponent, induction depth, page, target, target v-exponent."
+    (Outgoing Seed Integer Integer Integer Generator Integer)
+    (Incoming Generator Integer)
+    FreeTower)
+
+  (declare plus-route (Integer * Integer -> FamilyRoute))
+  (define (plus-route p m)
+    (when (zero? m) (return FreeTower))
+    (let #[stride r] = (action:p-part p m))
+    (let exceptional = (zero? (mod (+ r 1) p)))
+    (when (and exceptional (nonzero? (mod (+ r 1) (* p p))))
+      (return (Incoming VClass (+ m stride))))
+    (when (and (not exceptional) (== stride 1))
+      (return (Outgoing ShortPlusSeed m 0 2 GMinus m)))
+    (let seed = (if exceptional LongPlusSeed MediumPlusSeed))
+    (let base = (if exceptional r (* r p)))
+    (rec advance ((n base) (depth 0)
+                  (page (if exceptional (+ (* p p) 1) (+ p 3)))
+                  (target (if exceptional (- (+ base 1) p) (- base 1))))
+      (if (== n m) (Outgoing seed base depth page GMinus target)
+          (advance (* p n) (+ depth 1) (+ (- 3 p) (* p page)) (- (* p target) 1)))))
+
+  (declare peel-minus (Integer * Integer -> #[Integer Integer Integer]))
+  (define (peel-minus p m)
+    ;; Invert m -> p*m-1; the p-adic centre 1/(p-1) is not an ordinary integer.
+    (rec peel ((n m) (scale 1) (depth 0))
+      (if (zero? (mod (+ n 1) p))
+          (peel (math:quot (+ n 1) p) (* p scale) (+ depth 1))
+          #[n scale depth])))
+
+  (declare positive-route (ff:FiniteField :k => types:Proxy :k * Generator * Integer -> FamilyRoute))
+  (define (positive-route field family m)
+    (let p = (cobar:positive-prime field))
+    (match family
+      ((HMinus) (if (zero? (mod m p)) (Outgoing HMinusSeed m 0 (- p 1) GPlus (- m 1))
+                    (Incoming VClass m)))
+      ((HPlus) (plus-route p m))
+      ((GPlus) (if (zero? (mod (+ m 1) p)) (Incoming HMinus (+ m 1))
+                   (Outgoing ShortGPlusSeed m 0 1 Rho m)))
+      ((GMinus)
+       (let #[n scale depth] = (peel-minus p m))
+       (cond
+         ((nonzero? (mod n p)) (Incoming HPlus (* n scale)))
+         ((zero? (mod (+ 1 (math:quot n p)) p)) (Incoming HPlus (* (+ n (- p 1)) scale)))
+         (True (Outgoing MediumGMinusSeed n depth (- (* (+ p 1) scale) 1) Rho (- m scale)))))
+      ((Rho)
+       (let #[_ scale depth] = (peel-minus p m))
+       (if (zero? depth) (Incoming GPlus m) (Incoming GMinus (+ m (math:quot scale p)))))
+      ((VClass) (error "Use analyze-v-power for a zero-cochain."))))
+
+  (declare seed-family (Seed -> Generator))
+  (define (seed-family seed)
+    (match seed
+      ((HMinusSeed) HMinus)
+      ((ShortGPlusSeed) GPlus)
+      ((MediumGMinusSeed) GMinus)
+      (_ HPlus)))
+
+  (declare cochain-weight (Integer * Generator * Integer -> Integer))
+  (define (cochain-weight p family m)
+    (+ (* m (- 1 (* p p)))
+       (match family
+         ((HPlus) (- 1 p))
+         ((GPlus) (- 1 p))
+         ((HMinus) (- p 1))
+         ((GMinus) (- p 1))
+         (_ 0))))
+
+  (declare incoming-page (ff:FiniteField :k =>
+    types:Proxy :k * Generator * Integer * Generator * Integer -> Integer))
+  (define (incoming-page field source s target t)
+    (let p = (cobar:positive-prime field))
+    (cond
+      ((== source VClass)
+       (let #[stride _] = (action:p-part p s))
+       (if (== stride 1) 1 (- (* (+ p 1) (math:quot stride p)) 1)))
+      (True
+       (match (positive-route field source s)
+         ((Outgoing _ _ _ page dst m)
+          (unless (and (== dst target) (== m t)) (error "Inconsistent incoming differential."))
+          page)
+         (_ (error "Expected an outgoing differential from the incoming source.")))))))

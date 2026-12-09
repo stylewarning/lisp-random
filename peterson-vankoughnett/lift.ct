@@ -1,0 +1,85 @@
+(cl:defpackage #:peterson-vankoughnett/lift
+  (:documentation "Solve the filtered equations for a zero-cochain lift and record its successive repairs.")
+  (:use #:coalton #:coalton-prelude)
+  (:local-nicknames (#:ff #:coalton/xmath/finite-field)
+                    (#:list #:coalton/list)
+                    (#:math #:coalton/math)
+                    (#:poly #:coalton/xmath/polynomial)
+                    (#:action #:peterson-vankoughnett/action))
+  (:export #:Repair
+           #:LiftResult
+           #:LiftedThrough
+           #:ObstructedAt
+           #:lift-invariant
+           #:Lifts
+           #:impose-row))
+
+(cl:in-package #:peterson-vankoughnett/lift)
+
+(coalton-toplevel
+  (define-type (Repair :k)
+    "Filtration degree of a cancelled residual, and the polynomial added to its source."
+    (Repair UFix (poly:Polynomial :k)))
+
+  (define-type (LiftResult :k)
+    "Inclusive stopping degree, representative, and accepted repairs in chronological order."
+    (LiftedThrough UFix (poly:Polynomial :k) (List (Repair :k)))
+    (ObstructedAt UFix (poly:Polynomial :k) (List (Repair :k))))
+
+  (define-type-alias (Lifts :k) #[(poly:Polynomial :k) (List (poly:Polynomial :k))])
+
+  (declare impose-row
+    (ff:FiniteField :k =>
+     :k * poly:Polynomial :k * List #[(poly:Polynomial :k) :k] -> Optional (Lifts :k)))
+  (define (impose-row rhs f columns)
+    ;; Intersect f + span(directions) with one homogeneous coboundary equation.
+    (rec pivot ((before Nil) (remaining columns))
+      (match remaining
+        ((Nil) (if (zero? rhs) (Some #[f (reverse before)]) None))
+        ((Cons #[direction c] rest)
+         (cond
+           ((zero? c) (pivot (Cons direction before) rest))
+           (True
+            (let clear = ƒva.(if (zero? a) v (- v (math:scale (/ a c) direction))))
+            (Some #[(clear f rhs)
+                    (append (reverse before)
+                            (map (fn (#[v a]) (clear v a)) rest))])))))))
+
+  (declare impose-degree
+    (ff:FiniteField :k =>
+     List (action:ActionJet :k) * Integer * UFix * Lifts :k -> Result action:NeedJet (Optional (Lifts :k))))
+  (define (impose-degree jets weight degree initial)
+    (rec rows ((remaining jets) (space initial))
+      (match remaining
+        ((Nil) (Ok (Some space)))
+        ((Cons jet rest)
+         (let #[f directions] = space)
+         (let entry = ƒv.(action:coboundary-coefficient jet weight v degree))
+         (do
+           (rhs <- (entry f))
+           (entries <- (traverse entry directions))
+           (match (impose-row rhs f (zip directions entries))
+             ((None) (Ok None))
+             ((Some next) (rows rest next))))))))
+
+  (declare lift-invariant
+    (ff:FiniteField :k =>
+     List (action:ActionJet :k) * Integer * UFix -> Result action:NeedJet (LiftResult :k)))
+  (define (lift-invariant jets weight through)
+    "Lift u^weight with constant coefficient one against every supplied action through x^through."
+    (when (list:null? jets) (error "Lifting requires at least one action."))
+    (when (zero? weight) (return (Ok (LiftedThrough through one Nil))))
+    (rec advance ((previous 0) (f one) (directions Nil) (repairs Nil))
+      (cond
+        ((== previous through) (Ok (LiftedThrough through f (reverse repairs))))
+        (True
+         (let n = (+ previous 1))
+         ;; delta(x^j) starts at least in degree j+1. Only one new free
+         ;; coefficient can enter now; the constant coefficient is fixed.
+         (let basis = (if (zero? previous) directions (Cons (poly:monomial 1 previous) directions)))
+         (do
+           (solutions <- (impose-degree jets weight n #[f basis]))
+           (match solutions
+             ((None) (Ok (ObstructedAt n f (reverse repairs))))
+             ((Some #[next kernel])
+              (advance n next kernel (if (== next f) repairs (Cons (Repair n (- next f)) repairs)))))))))))

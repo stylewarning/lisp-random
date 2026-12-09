@@ -1,0 +1,56 @@
+(cl:defpackage #:peterson-vankoughnett/two-line
+  (:documentation "Two-cochain representatives of g+ and g- and their sparse and medium corrections.")
+  (:use #:coalton #:coalton-prelude)
+  (:local-nicknames (#:ff #:coalton/xmath/finite-field)
+                    (#:cobar #:peterson-vankoughnett/cobar))
+  (:export #:g-minus-class
+           #:g-plus-class
+           #:sparse-gplus
+           #:medium-gminus))
+
+(cl:in-package #:peterson-vankoughnett/two-line)
+
+(coalton-toplevel
+  (declare g-minus-class (ff:FiniteField :k => Integer * cobar:Digits :k * cobar:Digits :k -> cobar:Coordinates :k))
+  (define (g-minus-class p g h) (cobar:witt-carry p (.b g) (.b h)))
+
+  (declare g-plus-class (ff:FiniteField :k => Integer * cobar:Digits :k * cobar:Digits :k -> cobar:Coordinates :k))
+  (define (g-plus-class p g h) (cobar:witt-carry p (.bar-b g) (.bar-b h)))
+
+  (declare sparse-gplus (ff:FiniteField :k => Integer * cobar:Digits :k * cobar:Digits :k -> cobar:Expansion :k))
+  (define (sparse-gplus p g h)
+    ;; The source m=-p mod p^2 is needed two degrees past p in the elastic step.
+    (let b = (.b g)) (let bb = (.bar-b g)) (let cc = (.bar-c g))
+    (let t = (.b h)) (let s = (.c h)) (let ss = (.bar-c h)) (let d = (.d h))
+    (let a = (sum [(product [-3 b d]) (product [3 b t s]) (product [3 (^ b 2) s])
+                   (* (^ b 3) (.bar-b h))]))
+    (let z = (sum [(* -3 (- (* cc (- d (* t ss))) (product [bb (^ t 2) ss])))
+                   (product [3 (+ (* bb t) cc) cc t]) (product [bb (- bb (.bar-b h)) (^ t 3)])]))
+    (sum [(cobar:x-term 0 (g-plus-class p g h)) (cobar:x-term p a) (cobar:x-term (+ p 1) z)]))
+
+  (declare medium-gminus (ff:FiniteField :k => Integer * cobar:Digits :k * cobar:Digits :k -> cobar:Expansion :k))
+  (define (medium-gminus p g h)
+    (let b = (.b g)) (let bb = (.bar-b g)) (let c = (.c g)) (let cc = (.bar-c g))
+    (let t = (.b h)) (let tt = (.bar-b h)) (let s = (.c h)) (let ss = (.bar-c h))
+    (let d = (.d h)) (let dd = (.bar-d h))
+    (let bar-carry = (g-plus-class p g h))
+    (let third = (from-int (cobar:mod-ratio p 1 3)))
+    ;; Coefficient form of the three log/power blocks in section 4. Remove the
+    ;; cancelled low terms BEFORE the x^-1 and x^-2 shifts.
+    (let binomial = (sum (map ƒj.(cobar:x-term j (* (+ dd (* tt s)) (^ (neg bb) j)))
+                              (range 1 (- p 1)))))
+    (let log-block = (sum (map ƒj.(cobar:x-term (- j 1) (product [2 s (from-int (cobar:log-scalar p j)) (^ bb j)]))
+                               (range 2 (- p 1)))))
+    (let cross-log = (sum (map (fn (j)
+      (let a = (from-int (+ (cobar:log-scalar p j) (cobar:log-scalar p (- j 1)))))
+      (cobar:x-term (- j 2) (product [2 b a (- (^ (+ bb tt) j) (^ bb j))])))
+      (range 3 p))))
+    (let penultimate = (* 2 (sum [(* b (- (* t s) d)) (* (^ b 2) s)
+                                  (product [third (^ b 3) tt]) (neg (* b t)) (* b bar-carry)])))
+    (let last = (sum [(product [-2 cc d]) (product [2 c b ss]) (product [-2 (- s cc) bar-carry])
+                      (* (^ c 2) t) (neg (* b (^ s 2))) (* bb (^ t 2)) (neg (* (^ b 2) tt))
+                      (* (* 2 s) (sum [(* (^ b 2) bb) (product [b bb t]) (product [b t tt])]))
+                      (product [(^ b 2) t (^ tt 2)])
+                      (product [third (^ b 3) (- (^ (+ bb tt) 2) (^ bb 2))])]))
+    (sum [(cobar:x-term 0 (g-minus-class p g h)) binomial log-block cross-log
+          (cobar:x-term (- p 2) penultimate) (cobar:x-term (- p 1) last)])))

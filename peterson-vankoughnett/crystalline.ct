@@ -1,0 +1,97 @@
+(cl:defpackage #:peterson-vankoughnett/crystalline
+  (:documentation "Derive the height-two action jet from the integral crystalline period recurrence.")
+  (:use #:coalton #:coalton-prelude)
+  (:local-nicknames (#:ff #:coalton/xmath/finite-field)
+                    (#:gb #:coalton/xmath/groebner)
+                    (#:list #:coalton/list)
+                    (#:math #:coalton/math)
+                    (#:poly #:coalton/xmath/polynomial)
+                    (#:types #:coalton/types)
+                    (#:action #:peterson-vankoughnett/action)
+                    (#:cobar #:peterson-vankoughnett/cobar))
+  (:export #:crystalline-action))
+
+(cl:in-package #:peterson-vankoughnett/crystalline)
+
+(coalton-toplevel
+  (define-type-alias IntegralChart (poly:Polynomial (gb:MPoly Integer)))
+
+  (declare scaled-periods (Integer * Integer -> #[(poly:Polynomial Integer) (poly:Polynomial Integer)]))
+  (define (scaled-periods p precision)
+    "The periods f(p*y), f1(p*y)/p modulo p^precision, from the section 1.5 recurrence."
+    (rec next ((odd-power 1) (f one) (h zero))
+      (cond
+        ((>= (- odd-power 1) precision) #[f h])
+        (True
+         (let next-h = (+ h (* f (poly:monomial (^ p (- odd-power 1)) (cobar:degree-index odd-power)))))
+         (let even-power = (* p odd-power))
+         (if (>= even-power precision)
+             #[f next-h]
+             (next (* p even-power)
+                   (+ f (* next-h (poly:monomial (^ p even-power) (cobar:degree-index even-power))))
+                   next-h))))))
+
+  (declare lift-period (Integer * poly:Polynomial Integer -> IntegralChart))
+  (define (lift-period modulus f)
+    (poly:polynomial (map ƒa.(from-int (mod a modulus)) (poly:coefficients f))))
+
+  (declare principal-power (Integer * Integer * IntegralChart -> IntegralChart))
+  (define (principal-power p exponent increment)
+    ;; increment is a multiple of p. For (1+increment)^exponent modulo
+    ;; p^p, even a negative exponent requires only the first p binomials.
+    (rec expand ((j 0) (choose 1) (term one) (acc zero))
+      (let result = (+ acc (math:scale (the (gb:MPoly Integer) (from-int choose)) term)))
+      (if (== (+ j 1) p) result
+          (expand (+ j 1) (math:exact-div (* choose (- exponent j)) (+ j 1))
+                  (* term increment) result))))
+
+  (declare scaled-unit-action (Integer -> IntegralChart))
+  (define (scaled-unit-action p)
+    ;; Coefficients are integer polynomials in the lifts b, B, c, C.
+    (let half-modulus = (^ p p))
+    (let #[f h] = (scaled-periods p (* 2 p)))
+    (unless (and (== h poly:poly-var) (== (poly:coeff f 0) 1))
+      (error "The crystalline inverse requires H=y and F(0)=1 at this precision."))
+    (let b = (gb:mpoly-var 0))
+    (let bar-b = (gb:mpoly-var 1))
+    (let alpha = (+ 1 (* (from-int p) (gb:mpoly-var 2))))
+    (let bar-alpha = (+ 1 (* (from-int p) (gb:mpoly-var 3))))
+    (let acted-w = ƒfh.(+ (math:scale alpha f) (math:scale (* (from-int p) bar-b) h)))
+    (let w = (acted-w (lift-period (^ half-modulus 2) f) (lift-period (^ half-modulus 2) h)))
+    (let f-low = (lift-period half-modulus f))
+    (let h-low = (lift-period half-modulus h))
+    (let w-low = (acted-w f-low h-low))
+    (let d-low = (+ (math:scale bar-alpha h-low) (math:scale b f-low)))
+    ;; Q F(Z)=W, Q Z=D. Since F-1 is divisible by p^p, substituting W
+    ;; for Q in each correction introduces only a multiple of p^(2p).
+    (rec invert ((j 1) (cs (list:drop 1 (poly:coefficients f))) (q w))
+      (match cs
+        ((Nil) q)
+        ((Cons a rest)
+         (unless (zero? (mod a half-modulus)) (error "Insufficient valuation for the crystalline inverse."))
+         (if (zero? a) (invert (+ j 1) rest q)
+             (let ((correction (* (^ d-low j) (principal-power p (- 1 j) (- w-low 1)))))
+               (invert (+ j 1) rest (- q (math:scale (the (gb:MPoly Integer) (from-int a)) correction)))))))))
+
+  (declare unscale-coefficient (forall (:k) ff:FiniteField :k =>
+    Integer * gb:MPoly Integer * List (cobar:Coordinates :k) -> cobar:Coordinates :k))
+  (define (unscale-coefficient divisor f digits)
+    (sum (map (fn (#[a m])
+                ;; The coefficient at y^j is divisible by p^j in Z, before
+                ;; specializing group digits or reducing to characteristic p.
+                (let scalar = (the :k (from-int (math:exact-div a divisor))))
+                (if (zero? scalar) zero
+                    (math:scale scalar
+                      (product (zipWith ƒve.(^ v e) digits (gb:monomial-exponents m))))))
+              (gb:mpoly-terms gb:Lex f))))
+
+  (declare crystalline-action (ff:FiniteField :k => types:Proxy :k * cobar:Digits :k -> action:ActionJet (cobar:Coordinates :k)))
+  (define (crystalline-action field g)
+    "Derive g(u)/u through x^(2p-1), using the period recurrence and linear action, not the section 1.6 jet."
+    (let p = (cobar:positive-prime field))
+    (let n = (cobar:degree-index (- (* 2 p) 1)))
+    (let scaled = (scaled-unit-action p))
+    (let digits = [(.b g) (.bar-b g) (.c g) (.bar-c g)])
+    (action:%Jet n (poly:polynomial
+              (map (fn (j) (cobar:frobenius-by p 1 (unscale-coefficient (^ p j) (poly:coeff scaled j) digits)))
+                   (range 0 n))))))
