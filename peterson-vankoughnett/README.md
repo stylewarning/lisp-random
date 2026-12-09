@@ -1,6 +1,6 @@
 # Peterson–VanKoughnett cochain engine
 
-This repository was primarily emitted by AI.
+This repository was initially clanked out by AI, with substantial guidance and massaging from Robert.
 
 An executable companion to [$H^* M_1^1$ via Devinatz–Hopkins](https://arxiv.org/html/2612.13530v1).
 Use it to rederive the group action (§1), find or check a proposed correction
