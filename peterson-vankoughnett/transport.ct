@@ -1,0 +1,95 @@
+(cl:defpackage #:peterson-vankoughnett/transport
+  (:documentation "Transport base differentials by Frobenius, checking target corrections in their finite windows.")
+  (:use #:coalton #:coalton-prelude)
+  (:local-nicknames (#:ff #:coalton/xmath/finite-field)
+                    (#:math #:coalton/math)
+                    (#:types #:coalton/types)
+                    (#:action #:peterson-vankoughnett/action)
+                    (#:cobar #:peterson-vankoughnett/cobar)
+                    (#:family #:peterson-vankoughnett/families)
+                    (#:one #:peterson-vankoughnett/one-line)
+                    (#:two #:peterson-vankoughnett/two-line))
+  (:export #:advance-elastic))
+
+(cl:in-package #:peterson-vankoughnett/transport)
+
+(coalton-toplevel
+  (declare rho-bridge-boundary (ff:FiniteField :k => types:Proxy :k * cobar:Digits :k * cobar:Digits :k * cobar:Digits :k
+                                -> Result action:NeedJet (cobar:Expansion :k)))
+  (define (rho-bridge-boundary field g h k)
+    (let p = (cobar:positive-prime field))
+    (let carry = ƒxy.(cobar:witt-carry p x y))
+    (let a = (.b g)) (let b = (.b h)) (let c = (.b k))
+    (unless (== (+ (carry a b) (carry (+ a b) c)) (+ (carry b c) (carry a (+ b c))))
+      (error "The Witt carry failed its cocycle identity."))
+    ;; In delta C^p(bar(c1),bar(c2),bar(b1)*b2), cancel the common
+    ;; p-th powers BEFORE expanding. With U=B1*b2,V=B1*b3,W=B2*b3 the
+    ;; remaining numerator is (V+W)^p-W^p-(U+V)^p+U^p.
+    (let u = (* (.bar-b g) b)) (let v = (* (.bar-b g) c)) (let w = (* (.bar-b h) c))
+    (let carry-face = (cobar:x-term 0 (- (carry v w) (carry u v))))
+    (map (fn (face) (cobar:normalize-expansion p 0 (- face carry-face)))
+         (cobar:delta-two field 0 0 ƒij.(cobar:x-term 0 (* (+ (.bar-b i) (.bar-b j)) (two:g-plus-class p i j))) g h k)))
+
+  (declare transport-layer
+    (ff:FiniteField :k => types:Proxy :k * family:Generator * Integer -> Result action:NeedJet UFix))
+  (define (transport-layer field family target-m)
+    "Measure the residual in the fixed target-correction window, after normalizing the parent to a unit."
+    (let p = (cobar:positive-prime field))
+    (let g = (cobar:symbolic-digit field 0))
+    (let h = (cobar:symbolic-digit field 1))
+    (let frob = ƒf.(cobar:frobenius-by p p f))
+    (match family
+      ((family:HPlus)
+       (let n = (cobar:degree-index (+ p 1)))
+       (let target = (two:g-minus-class p g h))
+       (let raw = (cobar:x-term (- p 1) (frob target)))
+       (map (fn (fix)
+              (let diff = (cobar:normalize-expansion p n (- raw fix)))
+              (let (one:Certificate j _ _) = (one:measure-target diff target Nil))
+              j)
+            (cobar:delta-one field (family:cochain-weight p family:HMinus (* p target-m)) n
+                       ƒa.(one:minus-witness p target-m a) g h)))
+      ((family:GMinus)
+       (let n = (cobar:degree-index (+ p 2)))
+       (let k = (cobar:symbolic-digit field 2))
+       (let minus = (two:g-minus-class p h k))
+       (let rho = (* (.b g) minus))
+       (let rotated = (* (.bar-b g) (two:g-plus-class p h k)))
+       ;; The choice of the parent's next coefficient -bar(c)g- is the
+       ;; cohomology-vanishing input of section 4, not a finite-jet inference.
+       (let raw = (+ (cobar:x-term 1 (frob rho)) (cobar:x-term (+ p 1) (neg (frob (* (.bar-c g) minus))))))
+       (do
+         (bridge <- (rho-bridge-boundary field g h k))
+         (cond
+           ((/= bridge (cobar:normalize-expansion p 0 (cobar:x-term 0 (- rho rotated))))
+            (error "The two rho representatives are not related by the supplied coboundary."))
+           (True
+            (map (fn (fix)
+                   (let (one:Certificate j _ _) = (one:measure-target (cobar:normalize-expansion p n (- raw fix)) rotated Nil))
+                   j)
+                 (cobar:delta-two field (family:cochain-weight p family:GPlus (* p target-m)) n
+                            ƒab.(two:sparse-gplus p a b) g h k))))))
+      (_ (error "No elastic target correction for this family."))))
+
+  (declare advance-elastic (ff:FiniteField :k =>
+    types:Proxy :k * family:Generator * Integer * Integer * Integer * Integer
+    -> Result action:NeedJet #[Integer Integer Integer]))
+  (define (advance-elastic field family base target-m first-page depth)
+    (let p = (cobar:positive-prime field))
+    (rec advance ((left depth) (m base) (target target-m) (page first-page) (cached None))
+      (cond
+        ((zero? left) (Ok #[m target page]))
+        (True
+         (when (zero? (mod (- 1 m) p)) (error "The source-fix normalization is not a unit."))
+         ;; The fixed window depends only on target mod p: the h- witness
+         ;; does, and changing p*target by p^2 cannot affect these action jets.
+         (let key = (mod target p))
+         (let local = (match cached
+           ((Some #[old n]) (if (== key old) (Ok n) (transport-layer field family target)))
+           ((None) (transport-layer field family target))))
+         (let plus = (== family family:HPlus))
+         (let shift = (if plus (- 2 (* 2 p)) -3))
+         (do
+           (j <- local)
+           (advance (- left 1) (if plus (* p m) (- (* p m) 1)) (- (* p target) 1)
+                    (+ (* p page) (+ shift (math:to-integer j))) (Some #[key j]))))))))

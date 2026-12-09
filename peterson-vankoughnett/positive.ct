@@ -1,0 +1,152 @@
+(cl:defpackage #:peterson-vankoughnett/positive
+  (:documentation "Compute positive-degree differentials, replay base-case certificates, and distinguish induction from direct calculation.")
+  (:use #:coalton #:coalton-prelude)
+  (:local-nicknames (#:ff #:coalton/xmath/finite-field)
+                    (#:math #:coalton/math)
+                    (#:modular #:coalton/xmath/modular)
+                    (#:poly #:coalton/xmath/polynomial)
+                    (#:types #:coalton/types)
+                    (#:action #:peterson-vankoughnett/action)
+                    (#:cobar #:peterson-vankoughnett/cobar)
+                    (#:family #:peterson-vankoughnett/families)
+                    (#:one #:peterson-vankoughnett/one-line)
+                    (#:two #:peterson-vankoughnett/two-line)
+                    (#:search #:peterson-vankoughnett/witness-search)
+                    (#:transport #:peterson-vankoughnett/transport))
+  (:export #:certify-seed
+           #:replay-certificate
+           #:witness-residual
+           #:medium-scalar-law
+           #:positive-calculation
+           #:PositiveResult
+           #:IncomingFrom
+           #:PermanentTower
+           #:CochainChecked
+           #:ByInduction))
+
+(cl:in-package #:peterson-vankoughnett/positive)
+
+(coalton-toplevel
+  (define-type (SeedSpace :k)
+    (OneSpace (cobar:Digits :k -> cobar:Expansion :k) (List (cobar:Digits :k -> cobar:Expansion :k))
+              (cobar:Digits :k * cobar:Digits :k -> cobar:Coordinates :k))
+    (TwoSpace (cobar:Digits :k * cobar:Digits :k -> cobar:Expansion :k)
+              (cobar:Digits :k * cobar:Digits :k * cobar:Digits :k -> cobar:Coordinates :k)))
+
+  (declare seed-space (ff:FiniteField :k => Integer * family:Seed * Integer -> SeedSpace :k))
+  (define (seed-space p seed m)
+    (let plus = ƒgh.(two:g-plus-class p g h))
+    (let minus = ƒgh.(two:g-minus-class p g h))
+    (let b = ƒg.(cobar:x-term 0 (.b g)))
+    (match seed
+      ((family:HMinusSeed) (OneSpace ƒg.(cobar:x-term 0 (.bar-b g)) (one:minus-directions p) plus))
+      ((family:ShortPlusSeed) (OneSpace b one:short-plus-directions minus))
+      ((family:MediumPlusSeed) (OneSpace b (one:medium-directions p) minus))
+      ((family:LongPlusSeed) (OneSpace ƒg.(one:long-plus-witness p m g) Nil minus))
+      ((family:ShortGPlusSeed) (TwoSpace ƒgh.(cobar:x-term 0 (plus g h)) ƒghk.(* (.bar-b g) (plus h k))))
+      ((family:MediumGMinusSeed) (TwoSpace ƒgh.(two:medium-gminus p g h) ƒghk.(* (.b g) (minus h k))))))
+
+  (declare seed-boundary (ff:FiniteField :k => types:Proxy :k * SeedSpace :k * Integer * UFix * List :k
+    -> Result action:NeedJet #[(cobar:Expansion :k) (cobar:Coordinates :k)]))
+  (define (seed-boundary field space weight through weights)
+    (let g = (cobar:symbolic-digit field 0))
+    (let h = (cobar:symbolic-digit field 1))
+    (match space
+      ((OneSpace source directions target)
+       (map ƒz.#[z (target g h)]
+            (cobar:delta-one field weight through ƒa.(one:combine-witness source directions weights a) g h)))
+      ((TwoSpace source target)
+       (unless (== weights Nil) (error "This seed has no correction weights."))
+       (let k = (cobar:symbolic-digit field 2))
+       (map ƒz.#[z (target g h k)] (cobar:delta-two field weight through source g h k)))))
+
+  (declare witness-residual (ff:FiniteField :k => types:Proxy :k * family:Seed * Integer * UFix * List :k
+                             -> Result action:NeedJet (Optional #[UFix (cobar:Coordinates :k)])))
+  (define (witness-residual field seed m through weights)
+    "First nonzero coefficient of the proposed cochain's coboundary. None means only zero through the bound."
+    (let p = (cobar:positive-prime field))
+    (map (fn (#[z _]) (one:leading-layer z))
+         (seed-boundary field (seed-space p seed m) (family:cochain-weight p (family:seed-family seed) m) through weights)))
+
+  (declare replay-certificate (ff:FiniteField :k =>
+    types:Proxy :k * family:Seed * Integer * one:Certificate :k -> Result action:NeedJet Boolean))
+  (define (replay-certificate field seed m (one:Certificate n c cs))
+    "Check the supplied cochain coordinates, page and scalar. Does not run search or use the predicted page."
+    (when (zero? c) (return (Ok False)))
+    (let family = (family:seed-family seed))
+    (match (family:positive-route field family m)
+      ((family:Outgoing expected _ 0 _ _ _) (unless (== expected seed) (return (Ok False))))
+      (_ (return (Ok False))))
+    (let p = (cobar:positive-prime field))
+    (let space = (seed-space p seed m))
+    (let count = (match space ((OneSpace _ directions _) (length directions)) ((TwoSpace _ _) 0)))
+    (unless (== (length cs) count) (return (Ok False)))
+    (map (fn (#[z target]) (== z (poly:monomial (math:scale c target) n)))
+         (seed-boundary field space (family:cochain-weight p family m) n cs)))
+
+  (declare certify-seed (ff:FiniteField :k =>
+    types:Proxy :k * family:Seed * Integer -> Result action:NeedJet (one:Certificate :k)))
+  (define (certify-seed field seed m)
+    "Compute the normalized coboundary for all input tuples. m is the v-exponent, not the unit r."
+    (let p = (ff:field-characteristic field))
+    (let family = (family:seed-family seed))
+    (let bound = (match (family:positive-route field family m)
+      ((family:Outgoing expected _ 0 page _ _)
+       (unless (== expected seed) (error "Wrong seed for this exponent."))
+       (cobar:degree-index page))
+      (_ (error "Exponent is not in this base family."))))
+    (let w = (family:cochain-weight p family m))
+    (let space = (seed-space p seed m))
+    (map (fn (certificate)
+           (let (one:Certificate measured _ _) = certificate)
+           (unless (== measured bound) (error "Seed page disagrees with the family rule."))
+           certificate)
+         (match space
+           ((OneSpace source (Cons dir rest) target)
+            (do
+              (solution <- (search:search-one field w (cobar:degree-index (- (* 2 p) 1))
+                                             source (Cons dir rest) target))
+              (match solution
+                ((search:WitnessFound cert) (Ok cert))
+                ((search:ZeroInWindow _ _) (error "No obstruction within the action precision."))
+                ((search:OutsideTarget _) (error "Residual does not resolve to the target in the supplied basis.")))))
+           (_ (map (fn (#[z target]) (one:measure-target z target Nil))
+                   (seed-boundary field space w bound Nil))))))
+
+  (declare medium-scalar-law (ff:FiniteField :k => types:Proxy :k -> Result action:NeedJet (poly:Polynomial :k)))
+  (define (medium-scalar-law field)
+    "Interpolate the measured h+ v^(rp) target scalars over all eligible unit residues at this prime."
+    (let p = (cobar:positive-prime field))
+    (map (fn (points) (from-some "Distinct exponent residues required." (modular:lagrange-interpolate points)))
+         (traverse (fn (r)
+                     (map (fn ((one:Certificate _ c _)) #[(from-int r) c])
+                          (certify-seed field family:MediumPlusSeed (* r p))))
+                   (range 1 (- p 2)))))
+
+  (define-type (PositiveResult :k)
+    (IncomingFrom family:Generator Integer Integer)
+    PermanentTower
+    (CochainChecked family:Generator Integer (one:Certificate :k))
+    (ByInduction Integer family:Generator Integer family:Seed Integer Integer (one:Certificate :k)))
+
+  (declare positive-calculation (ff:FiniteField :k =>
+    types:Proxy :k * family:Generator * Integer -> Result action:NeedJet (PositiveResult :k)))
+  (define (positive-calculation field family m)
+    (match (family:positive-route field family m)
+      ((family:Incoming source n) (Ok (IncomingFrom source n (family:incoming-page field source n family m))))
+      ((family:FreeTower) (Ok PermanentTower))
+      ((family:Outgoing seed base depth page target n)
+       (do
+         (certificate <- (certify-seed field seed base))
+         (cond
+           ((zero? depth) (Ok (CochainChecked target n certificate)))
+           (True
+            (let (one:Certificate measured _ _) = certificate)
+            (let base-target = (match (family:positive-route field (family:seed-family seed) base)
+              ((family:Outgoing _ _ 0 _ _ exponent) exponent)
+              (_ (error "Recursion did not terminate at a seed."))))
+            (map (fn (#[last-source last-target last-page])
+                   (unless (and (== last-source m) (== last-target n) (== last-page page))
+                     (error "Frobenius target-correction calculation disagrees with the recurrence."))
+                   (ByInduction last-page target last-target seed base depth certificate))
+                 (transport:advance-elastic field family base base-target (math:to-integer measured) depth)))))))))

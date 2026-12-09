@@ -1,0 +1,215 @@
+(cl:defpackage #:peterson-vankoughnett/cli
+  (:documentation "Command-line queries and human-readable reports for action jets, repairs, and differentials.")
+  (:use #:coalton #:coalton-prelude)
+  (:local-nicknames (#:ff #:coalton/xmath/finite-field)
+                    (#:fmt #:coalton/format)
+                    (#:gb #:coalton/xmath/groebner)
+                    (#:math #:coalton/math)
+                    (#:poly #:coalton/xmath/polynomial)
+                    (#:types #:coalton/types)
+                    (#:action #:peterson-vankoughnett/action)
+                    (#:lift #:peterson-vankoughnett/lift)
+                    (#:height #:peterson-vankoughnett/height-two)
+                    (#:cobar #:peterson-vankoughnett/cobar)
+                    (#:crystal #:peterson-vankoughnett/crystalline)
+                    (#:family #:peterson-vankoughnett/families)
+                    (#:one #:peterson-vankoughnett/one-line)
+                    (#:positive #:peterson-vankoughnett/positive))
+  (:export #:entry-point))
+
+(cl:in-package #:peterson-vankoughnett/cli)
+
+(coalton-toplevel
+  (declare scalar-text (ff:FiniteField :k => :k -> String))
+  (define (scalar-text c)
+    (let field = (types:proxy-of c))
+    (let p = (ff:field-characteristic field))
+    (let i = (from-some "Coefficient missing from field enumeration."
+                        (find ƒi.(== c (ff:field-element i))
+                              (range 0 (- (ff:field-order field) 1)))))
+    (cond
+      ((== c -1) "-1")
+      ((< i p) (fmt:format fmt:Str "~D" i))
+      (True (fmt:format fmt:Str "(~D+~D*z)" (mod i p) (math:quot i p)))))
+
+  (declare print-repairs (ff:FiniteField :k => List (lift:Repair :k) -> Void))
+  (define (print-repairs repairs)
+    (match repairs
+      ((Nil) (values))
+      ((Cons (lift:Repair at change) rest)
+       (fmt:format fmt:Out "order ~D: add to the source~%" at)
+       (rec terms ((cs (poly:coefficients change)) (j (the UFix 0)))
+         (match cs
+           ((Nil) (values))
+           ((Cons c more)
+            (unless (zero? c)
+              (fmt:format fmt:Out "  ~A * x^~D~%" (scalar-text c) j))
+            (terms more (+ j 1)))))
+       (print-repairs rest))))
+
+  (declare require-jet (Result action:NeedJet :a -> :a))
+  (define (require-jet result)
+    (match result
+      ((Ok value) value)
+      ((Err (action:NeedJet known needed))
+       (error (fmt:format fmt:Str "Action known through x^~D; need x^~D." known needed)))))
+
+  (declare report (ff:FiniteField :k => Result action:NeedJet (lift:LiftResult :k) -> Void))
+  (define (report result)
+    (match (require-jet result)
+      ((lift:LiftedThrough n _ repairs)
+       (print-repairs repairs)
+       (fmt:format fmt:Out "invariant through order ~D (bounded result)~%" n))
+      ((lift:ObstructedAt n _ repairs)
+       (print-repairs repairs)
+       (fmt:format fmt:Out "obstructed at order ~D~%" n))))
+
+  (declare run (Integer * Integer * UFix * height:Model -> Void))
+  (define (run p m through model)
+    (match p
+      (5 (report (height:analyze-v-power (the (types:Proxy height:GF25) types:Proxy) model m through)))
+      (7 (report (height:analyze-v-power (the (types:Proxy height:GF49) types:Proxy) model m through)))
+      (_ (error "Choose prime 5 or 7 for this driver."))))
+
+  (declare class-name (family:Generator -> String))
+  (define (class-name family)
+    (match family
+      ((family:HPlus) "h+") ((family:HMinus) "h-") ((family:GPlus) "g+") ((family:GMinus) "g-")
+      ((family:Rho) "rho") ((family:VClass) "1")))
+
+  (declare positive-report (ff:FiniteField :k =>
+    family:Generator * Integer * Result action:NeedJet (positive:PositiveResult :k) -> Void))
+  (define (positive-report source m result)
+    (match (require-jet result)
+      ((positive:PermanentTower) (fmt:format fmt:Out "v1-torsion-free tower (paper, Remark 27)~%"))
+      ((positive:IncomingFrom family n page)
+       (fmt:format fmt:Out "tower truncated at v1^~D by an incoming d_~D from ~A v^~D (family rule)~%"
+                   page page (class-name family) n))
+      ((positive:CochainChecked target n (one:Certificate page c cs))
+       (fmt:format fmt:Out "symbolic coboundary: d_~D(~A v^~D) = ~A * v1^~D * ~A v^~D~%"
+                   page (class-name source) m (scalar-text c) page (class-name target) n)
+       (match cs
+         ((Nil) (values))
+         (_ (fmt:format fmt:Out "recovered witness weights: ~{~A~^, ~}~%" (map scalar-text cs)))))
+      ((positive:ByInduction page target n _ base steps (one:Certificate measured _ _))
+       (fmt:format fmt:Out "Frobenius induction: d_~D(~A v^~D) = unit * v1^~D * ~A v^~D~%"
+                   page (class-name source) m page (class-name target) n)
+       (fmt:format fmt:Out "~D step(s) from cochain-checked ~A v^~D (d_~D); target correction replayed.~%"
+                   steps (class-name source) base measured))))
+
+  (declare coordinate-text (ff:FiniteField :k => List String * cobar:Coordinates :k -> String))
+  (define (coordinate-text names f)
+    (rec terms ((xs (gb:mpoly-terms gb:Lex f)) (out "") (first? True))
+      (match xs
+        ((Nil) (if first? "0" out))
+        ((Cons #[c m] rest)
+         (let powers = (gb:monomial-exponents m))
+         (when (> (length powers) (length names)) (error "Unnamed coordinate in the result."))
+         (let factors = (map (fn (#[name e])
+                               (if (== e 1) name (fmt:format fmt:Str "~A^~D" name e)))
+                             (filter (fn (pair) (nonzero? (snd pair))) (zip names powers))))
+         (let negative = (== c -1))
+         (let mag = (if negative 1 c))
+         (let fs = (if (and (== mag 1) (/= factors Nil)) factors (Cons (scalar-text mag) factors)))
+         (let sep = (cond (first? (if negative "-" "")) (negative " - ") (True " + ")))
+         (terms rest (fmt:format fmt:Str "~A~A~{~A~^*~}" out sep fs) False)))))
+
+  (declare print-action (ff:FiniteField :k => types:Proxy :k -> Void))
+  (define (print-action field)
+    (let g = (cobar:Digits (gb:mpoly-var 0) (gb:mpoly-var 1) (gb:mpoly-var 2)
+                     (gb:mpoly-var 3) (gb:mpoly-var 4) (gb:mpoly-var 5)))
+    (let derived = (action:jet-coefficients (crystal:crystalline-action field g)))
+    (let printed = (action:jet-coefficients (cobar:published-action field g)))
+    (unless (== (length derived) (length printed)) (error "The two action precisions differ."))
+    (let names = (make-list "b" "B" "c" "C" "d" "D"))
+    (fmt:format fmt:Out "Section 1.5: coefficients of g(u)/u in x=u1; B=b^p, C=c^p~%")
+    (rec compare ((rows (zip derived printed)) (i (the UFix 0)))
+      (match rows
+        ((Nil) (fmt:format fmt:Out "All degrees 0..~D agree with the section 1.6 action.~%" (- i 1)))
+        ((Cons #[actual expected] rest)
+         (unless (== actual expected)
+           (error (fmt:format fmt:Str "At x^~D: derived ~A; section 1.6 gives ~A." i
+                              (coordinate-text names actual) (coordinate-text names expected))))
+         (unless (zero? actual) (fmt:format fmt:Out "  x^~D: ~A~%" i (coordinate-text names actual)))
+         (compare rest (+ i 1))))))
+
+  (declare print-candidate (ff:FiniteField :k => types:Proxy :k * family:Generator * Integer * List Integer -> Void))
+  (define (print-candidate field family m weights)
+    (match (family:positive-route field family m)
+      ((family:Outgoing seed _ 0 _ _ _)
+       (unless (or (== seed family:HMinusSeed) (or (== seed family:ShortPlusSeed) (== seed family:MediumPlusSeed)))
+         (error "--weights takes an h- or h+ base case with a correction basis."))
+       (let bound = (the UFix (from-int (- (* 2 (ff:field-characteristic field)) 1))))
+       (match (require-jet (positive:witness-residual field seed m bound (map from-int weights)))
+         ((None) (fmt:format fmt:Out "Candidate coboundary is zero through order ~D only.~%" bound))
+         ((Some #[n f])
+          (fmt:format fmt:Out "Candidate's first nonzero coboundary term: x^~D * (~A)~%" n
+                      (coordinate-text (make-list "b1" "t1" "d1" "b2" "t2" "d2") f))
+          (fmt:format fmt:Out "This is a property of this representative, not necessarily a differential.~%"))))
+      (_ (error "--weights requires an outgoing base case, not a tower or an induction step."))))
+
+  (declare print-law (ff:FiniteField :k => types:Proxy :k -> Void))
+  (define (print-law field)
+    (let f = (require-jet (positive:medium-scalar-law field)))
+    (fmt:format fmt:Out "medium h+ c(r), coefficients in ascending powers of r: ~{~A~^, ~}~%"
+                (map scalar-text (poly:coefficients f))))
+
+  (define-type Query SectionOne CoefficientLaw (ComputeFamily family:Generator Integer) (Candidate family:Generator Integer (List Integer)))
+
+  (declare query-at (ff:FiniteField :k => types:Proxy :k * Query -> Void))
+  (define (query-at field query)
+    (match query
+      ((SectionOne) (print-action field))
+      ((CoefficientLaw) (print-law field))
+      ((ComputeFamily family m) (positive-report family m (positive:positive-calculation field family m)))
+      ((Candidate family m cs) (print-candidate field family m cs))))
+
+  (declare run-query (Integer * Query -> Void))
+  (define (run-query p query)
+    (match p
+      (5 (query-at (the (types:Proxy (ff:Fp ff:P5)) types:Proxy) query))
+      (7 (query-at (the (types:Proxy (ff:Fp height:P7)) types:Proxy) query))
+      (_ (error "Choose prime 5 or 7 for this driver.")))))
+
+(cl:defparameter *usage*
+  "Usage: pv PRIME action
+       pv PRIME EXPONENT THROUGH [lubin-tate|translation]
+       pv PRIME h+|h-|g+|g-|rho EXPONENT [--weights c1,c2,...]
+       pv PRIME h+ law
+PRIME is 5 or 7. --weights evaluates a proposed lift instead of solving for one.
+For the source version, replace pv with sbcl --script run.lisp.")
+
+(cl:defun main (args)
+  (cl:when (cl:or (cl:endp args) (cl:equal args '("--help")))
+    (cl:return-from main (cl:write-line *usage*)))
+  (cl:unless (cl:<= 2 (cl:length args) 5) (cl:error "~A" *usage*))
+  (cl:destructuring-bind (p selector cl:&optional n option weights) args
+    (cl:let ((prime (cl:parse-integer p))
+             (family (cl:assoc selector
+                      (cl:list (cl:cons "h+" (coalton family:HPlus)) (cl:cons "h-" (coalton family:HMinus))
+                               (cl:cons "g+" (coalton family:GPlus)) (cl:cons "g-" (coalton family:GMinus))
+                               (cl:cons "rho" (coalton family:Rho))) :test #'cl:string-equal)))
+      (cl:cond
+        ((cl:string-equal selector "action")
+         (cl:when n (cl:error "The action command takes only the prime."))
+         (run-query prime (coalton SectionOne)))
+        ((cl:null n) (cl:error "~A" *usage*))
+        ((cl:and (cl:string-equal selector "h+") (cl:string-equal n "law") (cl:null option))
+         (run-query prime (coalton CoefficientLaw)))
+        ((cl:and family (cl:null option)) (run-query prime (ComputeFamily (cl:cdr family) (cl:parse-integer n))))
+        ((cl:and family weights (cl:string= option "--weights"))
+         (run-query prime (Candidate (cl:cdr family) (cl:parse-integer n)
+                                     (cl:mapcar #'cl:parse-integer (uiop:split-string weights :separator '(#\,))))))
+        ((cl:or family weights) (cl:error "~A" *usage*))
+        (cl:t
+         (cl:let ((through (cl:parse-integer n)))
+           (cl:check-type through (cl:integer 0 #.cl:most-positive-fixnum))
+           (run prime (cl:parse-integer selector) through
+                (cl:cond ((cl:or (cl:null option) (cl:string= option "lubin-tate")) (coalton height:LubinTate))
+                         ((cl:string= option "translation") (coalton height:Translation))
+                         (cl:t (cl:error "Unknown action ~S." option))))))))))
+
+(cl:defun entry-point ()
+  (main (uiop:command-line-arguments))
+  ;; UIOP interprets the primary value as the executable's success status.
+  cl:t)

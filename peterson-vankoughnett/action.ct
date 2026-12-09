@@ -1,0 +1,92 @@
+(cl:defpackage #:peterson-vankoughnett/action
+  (:documentation "Finite-precision stabilizer actions and coefficients of zero-cochain coboundaries.")
+  (:use #:coalton #:coalton-prelude)
+  (:local-nicknames (#:ff #:coalton/xmath/finite-field)
+                    (#:math #:coalton/math)
+                    (#:modular #:coalton/xmath/modular)
+                    (#:poly #:coalton/xmath/polynomial)
+                    (#:types #:coalton/types))
+  (:export #:ActionJet
+           #:%Jet
+           #:action-jet
+           #:jet-coefficients
+           #:NeedJet
+           #:coboundary-coefficient
+           #:p-part))
+
+(cl:in-package #:peterson-vankoughnett/action)
+
+(coalton-toplevel
+  (define-type (ActionJet :k)
+    "The unit Q in g(u)=uQ, with coefficients known through an inclusive degree."
+    (%Jet UFix (poly:Polynomial :k)))
+
+  (declare jet-coefficients (Additive :k => ActionJet :k -> List :k))
+  (define (jet-coefficients (%Jet through f))
+    "The entire known prefix in ascending degree order. No implied zero after the last entry."
+    (map ƒi.(poly:coeff f i) (range 0 through)))
+
+  (declare action-jet (ff:FiniteField :k => UFix * poly:Polynomial :k -> ActionJet :k))
+  (define (action-jet through q)
+    (unless (== (poly:coeff q 0) 1)
+      (error "An action jet must have constant coefficient one."))
+    (when (> (poly:degree q) through)
+      (error "An action jet contains a term beyond its stated precision."))
+    (%Jet through q))
+
+  (derive Eq)
+  (define-type NeedJet
+    "Inclusive action degrees: supplied and required."
+    (NeedJet UFix UFix))
+
+  (declare p-part (Integer * Integer -> #[Integer Integer]))
+  (define (p-part p n)
+    "Split nonzero n into its positive p-power factor and its signed unit part."
+    (when (or (< p 2) (zero? n)) (error "p-part requires p >= 2 and a nonzero integer."))
+    (rec split ((stride 1) (unit n))
+      (if (zero? (mod unit p))
+          (split (* stride p) (math:quot unit p))
+          #[stride unit])))
+
+  (declare monomial-coefficient
+    (forall (:k) ff:FiniteField :k =>
+     ActionJet :k * Integer * UFix * UFix -> Result NeedJet :k))
+  (define (monomial-coefficient (%Jet known q) weight j n)
+    (let p = (ff:field-characteristic (the (types:Proxy :k) types:Proxy)))
+    (let e = (+ weight (* (- p 1) (math:to-integer j))))
+    (cond
+      ((or (<= n j) (zero? e)) (Ok 0))
+      (True
+       ;; [x^n] x^j(Q^e-1): factor e = stride * unit, with stride a p-power.
+       ;; Frobenius both skips degrees and lowers the required input precision.
+       (let offset = (math:to-integer (- n j)))
+       (let #[stride unit] = (p-part p e))
+       (cond
+         ((> stride offset) (Ok 0))
+         ((nonzero? (mod offset stride)) (Ok 0))
+         (True
+          (let h = (the UFix (from-int (math:quot offset stride))))
+          (cond
+            ((> h known) (Err (NeedJet known h)))
+            ((== h 1) (Ok (^ (* (from-int unit) (poly:coeff q 1)) stride)))
+            (True
+             ;; Q^period = 1 mod x^(h+1), including for signed weights.
+             (let period = (rec grow ((s p)) (if (> s (math:to-integer h)) s (grow (* s p)))))
+             (let power = (modular:mod-expt q (mod unit period) (poly:monomial 1 (+ h 1))))
+             (Ok (^ (poly:coeff power h) stride)))))))))
+
+  (declare coboundary-coefficient
+    (ff:FiniteField :k => ActionJet :k * Integer * poly:Polynomial :k * UFix -> Result NeedJet :k))
+  (define (coboundary-coefficient jet weight f n)
+    "Coefficient of x^n in (g(u^weight f(x))-u^weight f(x))/u^weight, for x=u1."
+    (rec sum-terms ((cs (poly:coefficients f)) (j 0) (acc 0))
+      (match cs
+        ((Nil) (Ok acc))
+        ((Cons c rest)
+         (cond
+           ((>= j n) (Ok acc))
+           ((zero? c) (sum-terms rest (+ j 1) acc))
+           (True
+            (match (monomial-coefficient jet weight j n)
+              ((Err missing) (Err missing))
+              ((Ok a) (sum-terms rest (+ j 1) (+ acc (* c a))))))))))))
