@@ -315,8 +315,6 @@ Use SBCL with Coalton's ordinary ASDF dependencies available. `load.lisp` loads
 Quicklisp from its standard location if installed. The dependency is the
 [`stylewarning-numerics-library-redesign` branch of Coalton](https://github.com/coalton-lang/coalton/tree/stylewarning-numerics-library-redesign),
 tested at [`803fe361`](https://github.com/coalton-lang/coalton/commit/803fe361fb79c27e55f9814f58ad8ef5608efed5).
-Update older checkouts of that branch before loading: the engine uses its
-low polynomial powers, coefficient maps, factor stripping, and affine solver.
 Start a fresh Lisp so a different compiler hasn't already been loaded.
 
 From this directory, the prepared checkout is `.deps\coalton`. For a fresh copy
