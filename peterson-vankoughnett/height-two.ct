@@ -12,6 +12,7 @@
            #:Model
            #:LubinTate
            #:Translation
+           #:degree-p-coefficient
            #:height-two-jet
            #:analyze-v-power))
 
@@ -41,6 +42,10 @@
 
   (define-type Model LubinTate Translation)
 
+  (declare degree-p-coefficient (AdditiveGroup :a => Model * :a -> :a))
+  (define (degree-p-coefficient model b)
+    (match model ((LubinTate) (neg b)) ((Translation) b)))
+
   (declare height-two-jet (ff:FiniteField :k => Model * :k -> action:ActionJet :k))
   (define (height-two-jet model b)
     "Section 1.6 or the additive comparison action, through x^p only."
@@ -49,7 +54,7 @@
     (unless (and (>= p 5) (== (ff:field-order field) (* p p)))
       (error "The height-two model requires F_(p^2) at p >= 5."))
     (let degree = (the UFix (from-int p)))
-    (let cp = (match model ((LubinTate) (neg b)) ((Translation) b)))
+    (let cp = (degree-p-coefficient model b))
     (action:action-jet degree (+ (+ 1 (poly:monomial (^ b p) 1)) (poly:monomial cp degree))))
 
   (declare analyze-v-power

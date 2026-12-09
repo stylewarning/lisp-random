@@ -25,6 +25,17 @@
                 #:Translation
                 #:height-two-jet
                 #:analyze-v-power)
+  (:import-from #:peterson-vankoughnett/symbolic
+                #:PrimeDegree
+                #:SymbolicDigit
+                #:PlainDigit
+                #:ConjugateDigit
+                #:SymbolicConclusion
+                #:SymbolicObstruction
+                #:SymbolicLiftedThrough
+                #:ElasticCertificate
+                #:certify-first-elastic
+                #:replay-first-elastic)
   (:import-from #:peterson-vankoughnett/families
                 #:Generator
                 #:VClass
@@ -76,6 +87,16 @@
            #:Translation
            #:height-two-jet
            #:analyze-v-power
+           #:PrimeDegree
+           #:SymbolicDigit
+           #:PlainDigit
+           #:ConjugateDigit
+           #:SymbolicConclusion
+           #:SymbolicObstruction
+           #:SymbolicLiftedThrough
+           #:ElasticCertificate
+           #:certify-first-elastic
+           #:replay-first-elastic
            #:Generator
            #:VClass
            #:HPlus
