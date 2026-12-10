@@ -10,6 +10,7 @@
                     (#:action #:peterson-vankoughnett/action)
                     (#:lift #:peterson-vankoughnett/lift)
                     (#:height #:peterson-vankoughnett/height-two)
+                    (#:sym #:peterson-vankoughnett/symbolic)
                     (#:cobar #:peterson-vankoughnett/cobar)
                     (#:crystal #:peterson-vankoughnett/crystalline)
                     (#:family #:peterson-vankoughnett/families)
@@ -70,6 +71,33 @@
       (5 (report (height:analyze-v-power (the (types:Proxy height:GF25) types:Proxy) model m through)))
       (7 (report (height:analyze-v-power (the (types:Proxy height:GF49) types:Proxy) model m through)))
       (_ (error "Choose prime 5 or 7 for this driver."))))
+
+  (declare degree-text (sym:PrimeDegree -> String))
+  (define (degree-text f)
+    (rec terms ((i (poly:degree f)) (out ""))
+      (let c = (poly:coeff f i))
+      (let text = (cond
+        ((zero? c) out)
+        (True
+         (let sign = (cond ((== out "") (if (< c 0) "-" "")) ((< c 0) " - ") (True " + ")))
+         (let power = (if (== i 1) "p" (fmt:format fmt:Str "p^~D" i)))
+         (let term = (cond ((zero? i) (fmt:format fmt:Str "~D" (abs c)))
+                           ((== (abs c) 1) power)
+                           (True (fmt:format fmt:Str "~D*~A" (abs c) power))))
+         (fmt:format fmt:Str "~A~A~A" out sign term))))
+      (if (zero? i) (if (== text "") "0" text) (terms (- i 1) text))))
+
+  (declare report-first-elastic (height:Model -> Void))
+  (define (report-first-elastic model)
+    (let (sym:ElasticCertificate at j a result) = (sym:certify-first-elastic model))
+    (fmt:format fmt:Out "For every prime p >= 5, v^(p^2):~%order ~A: add ~D * x^(~A) to the source~%"
+                (degree-text at) a (degree-text j))
+    (match result
+      ((sym:SymbolicLiftedThrough n)
+       (fmt:format fmt:Out "invariant through order ~A (bounded result)~%" (degree-text n)))
+      ((sym:SymbolicObstruction n c digit)
+       (fmt:format fmt:Out "obstructed at order ~A; residual coefficient ~D*~A~%" (degree-text n) c
+                   (match digit ((sym:PlainDigit) "b") ((sym:ConjugateDigit) "b^p"))))))
 
   (declare class-name (family:Generator -> String))
   (define (class-name family)
@@ -172,18 +200,29 @@
       (_ (error "Choose prime 5 or 7 for this driver.")))))
 
 (cl:defparameter *usage*
-  "Usage: pv PRIME action
+  "Usage: pv symbolic p^2 [lubin-tate|translation]
+       pv PRIME action
        pv PRIME EXPONENT THROUGH [lubin-tate|translation]
        pv PRIME h+|h-|g+|g-|rho EXPONENT [--weights c1,c2,...]
        pv PRIME h+ law
-PRIME is 5 or 7. --weights evaluates a proposed lift instead of solving for one.
+Symbolic mode checks the first elastic lift for every prime p >= 5.
+Numerical PRIME is 5 or 7. --weights evaluates a proposed lift instead of solving for one.
 For the source version, replace pv with sbcl --script run.lisp.")
+
+(cl:defun parse-model (name)
+  (cl:cond ((cl:or (cl:null name) (cl:string= name "lubin-tate")) (coalton height:LubinTate))
+           ((cl:string= name "translation") (coalton height:Translation))
+           (cl:t (cl:error "Unknown action ~S." name))))
 
 (cl:defun main (args)
   (cl:when (cl:or (cl:endp args) (cl:equal args '("--help")))
     (cl:return-from main (cl:write-line *usage*)))
   (cl:unless (cl:<= 2 (cl:length args) 5) (cl:error "~A" *usage*))
   (cl:destructuring-bind (p selector cl:&optional n option weights) args
+    (cl:when (cl:string-equal p "symbolic")
+      (cl:unless (cl:and (cl:string-equal selector "p^2") (cl:null option))
+        (cl:error "Symbolic mode supports: pv symbolic p^2 [lubin-tate|translation]"))
+      (cl:return-from main (report-first-elastic (parse-model n))))
     (cl:let ((prime (cl:parse-integer p))
              (family (cl:assoc selector
                       (cl:list (cl:cons "h+" (coalton family:HPlus)) (cl:cons "h-" (coalton family:HMinus))
@@ -204,10 +243,7 @@ For the source version, replace pv with sbcl --script run.lisp.")
         (cl:t
          (cl:let ((through (cl:parse-integer n)))
            (cl:check-type through (cl:integer 0 #.cl:most-positive-fixnum))
-           (run prime (cl:parse-integer selector) through
-                (cl:cond ((cl:or (cl:null option) (cl:string= option "lubin-tate")) (coalton height:LubinTate))
-                         ((cl:string= option "translation") (coalton height:Translation))
-                         (cl:t (cl:error "Unknown action ~S." option))))))))))
+           (run prime (cl:parse-integer selector) through (parse-model option))))))))
 
 (cl:defun entry-point ()
   (main (uiop:command-line-arguments))

@@ -5,7 +5,9 @@ This repository was initially clanked out by AI, with substantial guidance and m
 An executable companion to [$H^* M_1^1$ via Devinatz–Hopkins](https://arxiv.org/html/2612.13530v1).
 Use it to rederive the group action (§1), find or check a proposed correction
 (§§2–4), and see what changes when you alter an input.
-The driver supports primes 5 and 7 and integer exponents, including negative ones.
+The numerical driver supports primes 5 and 7 and integer exponents, including
+negative ones. For the first elastic lift, `symbolic p^2` works without choosing
+a prime.
 
 **Built with Coalton:** `coalton/xmath` supplies the finite fields, polynomials,
 and linear algebra for these exact calculations.
@@ -99,6 +101,37 @@ invariant through order 29 (bounded result)
 The same correction works through order 29 under translation. A bounded
 lift is not a claim that the class survives at all orders.
 
+### Check the first elastic lift for every prime
+
+```powershell
+sbcl --script .\run.lisp symbolic p^2
+```
+
+```text
+For every prime p >= 5, v^(p^2):
+order p^2: add -1 * x^(p^2 - 1) to the source
+obstructed at order p^2 + p - 1; residual coefficient 2*b
+```
+
+This checks $v^{p^2}(1-x^{p^2-1})$ without instantiating a field or
+interpolating numerical answers. Put $q=p^2$, $B=b^p$, and $Q=g(u)/u$.
+The action on a source monomial $x^j$ uses the weight
+$e=q(1-q)+(p-1)j$. On the correction, $e\equiv 1-p\pmod{q}$, so only
+$Q/Q^p=1+Bx-2b x^p+O(x^{p+1})$ is needed. Its linear term cancels the
+original order-$q$ error; the next term leaves $2b$ at $q+p-1$.
+
+Why is this an obstruction rather than just a bad representative? Below
+$2q$, a new correction can first contribute a multiple of $B$ at $j+1$
+if $p\nmid j$, or of $b$ at $j+p$ if $p\mid j$ but $q\nmid j$. A positive
+multiple of $q$ cannot contribute this early. There is at most one source
+degree per case at each order, and $b$ and $B$ are independent as functions
+on $\mathbb F_q$. At $q+p-1$ only a $B$ correction is available, so it
+cannot cancel $2b$.
+
+Use `symbolic p^2 translation` to check the other action: the same repair
+has **zero** residual through $q+p-1$, with no claim beyond that window.
+This symbolic mode covers this lift only, not the positive-degree families.
+
 ### Recover a scalar polynomial
 
 ```powershell
@@ -175,6 +208,18 @@ and check it without repeating the search:
         (replay-certificate field MediumPlusSeed 5 cert))))
 ;; Ok True
 ```
+
+For the all-primes zero-cochain certificate, no field argument is needed:
+
+```lisp
+(in-package #:pv)
+(coalton (replay-first-elastic LubinTate (certify-first-elastic LubinTate)))
+;; True
+```
+
+`ElasticCertificate` contains the repair order, source monomial degree,
+integer coefficient, and conclusion. Its degrees are integer polynomials
+in $p$, so they can also be specialized with `coalton/xmath/polynomial:evaluate`.
 
 ## Setup and build
 

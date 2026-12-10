@@ -20,6 +20,7 @@
                (:ct-file "two-line")
                (:ct-file "transport")
                (:ct-file "positive")
+               (:ct-file "symbolic")
                (:file "api"))
   :in-order-to ((asdf:test-op (asdf:test-op "peterson-vankoughnett/tests"))))
 

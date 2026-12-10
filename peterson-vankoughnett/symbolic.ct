@@ -1,0 +1,125 @@
+(cl:defpackage #:peterson-vankoughnett/symbolic
+  (:documentation "Prime-independent certificates for the first elastic zero-cochain lift.")
+  (:use #:coalton #:coalton-prelude)
+  (:local-nicknames (#:height #:peterson-vankoughnett/height-two)
+                    (#:math #:coalton/math)
+                    (#:poly #:coalton/xmath/polynomial))
+  (:export #:PrimeDegree #:SymbolicDigit #:PlainDigit #:ConjugateDigit
+           #:SymbolicConclusion #:SymbolicObstruction #:SymbolicLiftedThrough
+           #:ElasticCertificate #:certify-first-elastic #:replay-first-elastic))
+
+(cl:in-package #:peterson-vankoughnett/symbolic)
+
+(coalton-toplevel
+  ;; Only filtration degrees and weights live in Z[p], not field elements.
+  (define-type-alias PrimeDegree (poly:Polynomial Integer))
+  (declare p PrimeDegree)
+  (define p poly:poly-var)
+  (define q (* p p))
+  (define window (- (+ q p) 1))
+
+  (derive Eq)
+  (define-type SymbolicDigit PlainDigit ConjugateDigit)
+  (derive Eq)
+  (define-type SymbolicConclusion
+    (SymbolicObstruction PrimeDegree Integer SymbolicDigit)
+    (SymbolicLiftedThrough PrimeDegree))
+  (define-type ElasticCertificate
+    "Repair order, source monomial degree, signed coefficient, and conclusion for v^(p^2)."
+    (ElasticCertificate PrimeDegree PrimeDegree Integer SymbolicConclusion))
+
+  (declare before? (PrimeDegree * PrimeDegree -> Boolean))
+  (define (before? a b)
+    ;; Prove the sign on p >= 5 by expanding at 5, not by sampling primes.
+    (let cs = (poly:coefficients (poly:compose (- b a) (+ p 5))))
+    (match cs
+      ((Nil) False)
+      ((Cons c _)
+       (cond ((and (> c 0) (all (fn (v) (>= v 0)) cs)) True)
+             ((and (< c 0) (all (fn (v) (<= v 0)) cs)) False)
+             (True (error "Cannot certify the order of these symbolic degrees for every p >= 5."))))))
+
+  (declare weight-digits (PrimeDegree -> #[UFix Integer Integer]))
+  (define (weight-digits j)
+    "Write the action weight on v^(p^2) x^j as p^k (a + d*p + O(p^2))."
+    (let e = (+ (* q (- 1 q)) (* (- p 1) j)))
+    (rec strip ((cs (poly:coefficients e)) (k (the UFix 0)))
+      (match cs
+        ((Nil) (error "A constant action has no leading digit."))
+        ((Cons a rest)
+         (cond ((zero? a) (strip rest (+ k 1)))
+               (True
+                (unless (< (abs a) 5) (error "Leading weight digit is not certified to be a unit at every prime."))
+                #[k a (poly:coeff e (+ k 1))]))))))
+
+  (define-type-alias Layer #[PrimeDegree Integer SymbolicDigit])
+
+  (declare boundary-layers (height:Model * PrimeDegree -> List Layer))
+  (define (boundary-layers model j)
+    "Nonzero layers of the monomial coboundary through the first elastic window."
+    (let #[k a d] = (weight-digits j))
+    (unless (== a 1) (error "This sparse power expansion requires leading weight digit one."))
+    (let s = (poly:monomial 1 k))
+    (unless (before? window (+ j (* (+ p 1) s))) (error "The symbolic window exceeds the known action jet."))
+    ;; Q^(1+d*p+...) = Q (Q^p)^d through degree p. Raising to p^k
+    ;; stretches degrees by s and swaps b and B=b^p exactly when k is odd.
+    (let #[b bar-b] = (if (even? k) #[PlainDigit ConjugateDigit] #[ConjugateDigit PlainDigit]))
+    (let high-coefficient = (+ (height:degree-p-coefficient model 1) d))
+    (filter (fn (#[n c _]) (and (nonzero? c) (not (before? window n))))
+            [#[(+ j s) 1 bar-b] #[(+ j (* p s)) high-coefficient b]]))
+
+  (declare new-column (PrimeDegree * SymbolicDigit -> Optional #[PrimeDegree Integer]))
+  (define (new-column n digit)
+    ;; For j>0, the weight is (p-1)j modulo q. A stride >= q thus
+    ;; requires j >= q and cannot contribute before 2q. The other strides
+    ;; give at most one column each at n; their leading functions B and b
+    ;; are independent on F_q. No combination can hide an earlier pivot.
+    (unless (before? n (* 2 q)) (error "Higher Frobenius strides can enter this filtration degree."))
+    (let k = (the UFix (match digit ((ConjugateDigit) 0) ((PlainDigit) 1))))
+    (let j = (- n (poly:monomial 1 k)))
+    (unless (before? 0 j) (return None))
+    (let #[v a _] = (weight-digits j))
+    (if (== v k) (Some #[j a]) None))
+
+  (declare source-layer (height:Model -> Layer))
+  (define (source-layer model)
+    (match (boundary-layers model 0)
+      ((Cons layer (Nil)) layer)
+      (_ (error "Expected a single layer of the uncorrected source in this window."))))
+
+  (declare check-repair (height:Model * Layer * PrimeDegree * Integer -> Optional SymbolicConclusion))
+  (define (check-repair model #[at c digit] j a)
+    (match (boundary-layers model j)
+      ((Cons #[n pivot basis] rest)
+       (unless (and (== n at) (== basis digit) (zero? (+ c (* a pivot)))) (return None))
+       (match rest
+         ((Nil) (Some (SymbolicLiftedThrough window)))
+         ((Cons #[order z b] (Nil))
+          (let residual = (* a z))
+          (unless (and (nonzero? residual) (< (abs residual) 5))
+            (error "Residual is not certified nonzero for every prime p >= 5."))
+          (match (new-column order b)
+            ((None) (Some (SymbolicObstruction order residual b)))
+            ((Some _) None)))
+         (_ (error "Unexpected additional layers in the first elastic window."))))
+      ((Nil) None)))
+
+  (declare certify-first-elastic (height:Model -> ElasticCertificate))
+  (define (certify-first-elastic model)
+    "Find the first elastic repair and certify its outcome for all primes p >= 5."
+    (let layer = (source-layer model))
+    (let #[n c digit] = layer)
+    (let #[j pivot] = (from-some "No correction for the leading source layer." (new-column n digit)))
+    (let a = (math:exact-div (neg c) pivot))
+    (ElasticCertificate n j a (from-some "Repair did not resolve the symbolic window."
+                                          (check-repair model layer j a))))
+
+  (declare replay-first-elastic (height:Model * ElasticCertificate -> Boolean))
+  (define (replay-first-elastic model (ElasticCertificate at j a claim))
+    "Check a supplied repair and conclusion without specializing p or searching for a coefficient."
+    (let layer = (source-layer model))
+    (let #[n _ digit] = layer)
+    (match (new-column n digit)
+      ((Some #[degree _])
+       (and (== at n) (== j degree) (== (check-repair model layer j a) (Some claim))))
+      ((None) False))))
